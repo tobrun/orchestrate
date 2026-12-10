@@ -1,0 +1,10 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-TODO",
+  "invocation": "explicit",
+  "prompt": "TODO: an explicit invocation with concrete inputs.",
+  "fixtures": [],
+  "checks": [
+    "TODO_observable_outcome"
+  ]
+}

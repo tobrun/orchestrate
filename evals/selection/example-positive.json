@@ -1,0 +1,10 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-positive-TODO",
+  "prompt": "TODO: a realistic request this skill should handle.",
+  "available_skills": ["orchestrate"],
+  "expected": {
+    "select": ["orchestrate"],
+    "skip": []
+  }
+}

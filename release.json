@@ -1,0 +1,18 @@
+{
+  "schema": "orchestrate-release-source/v1",
+  "publisher": "Tobrun Van Nuland",
+  "marketplace": "tobrun",
+  "marketplace_description": "Agent skills and plugins by Tobrun Van Nuland",
+  "repository": "tobrun/orchestrate",
+  "license": "MIT",
+  "packages": [
+    {
+      "name": "orchestrate",
+      "display_name": "Orchestrate",
+      "version": "0.1.0",
+      "description": "Modern day agentic orchestration",
+      "category": "Productivity",
+      "skills": ["orchestrate"]
+    }
+  ]
+}

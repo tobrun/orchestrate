@@ -1,0 +1,14 @@
+{
+  "schema": "orchestrate-evaluation-run/v1",
+  "case_id": "<case-id>",
+  "skill_source_commit": "<full-source-commit>",
+  "harness": "<product>",
+  "surface": "<cli-or-editor-or-remote-worker>",
+  "harness_version": "<tested-version>",
+  "model": "<tested-model>",
+  "installation": "<copy-or-symlink-or-plugin>",
+  "scope": "<project-or-user>",
+  "activation_observed": null,
+  "outcome": null,
+  "trace": "<relative-evidence-path>"
+}

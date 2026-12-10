@@ -1,0 +1,10 @@
+{
+  "name": "orchestrate",
+  "version": "0.1.0",
+  "description": "Modern day agentic orchestration",
+  "author": {
+    "name": "Tobrun Van Nuland"
+  },
+  "repository": "https://github.com/tobrun/orchestrate",
+  "license": "MIT"
+}

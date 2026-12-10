@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+dist/
+evals/runs/*
+!evals/runs/.gitkeep
+.DS_Store

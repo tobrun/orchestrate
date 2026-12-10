@@ -1,0 +1,14 @@
+{
+  "name": "tobrun",
+  "description": "Agent skills and plugins by Tobrun Van Nuland",
+  "owner": {
+    "name": "Tobrun Van Nuland"
+  },
+  "plugins": [
+    {
+      "name": "orchestrate",
+      "source": "./",
+      "description": "Modern day agentic orchestration"
+    }
+  ]
+}
