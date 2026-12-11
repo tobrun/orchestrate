@@ -9,6 +9,9 @@ To plan without building, use the scope skill.
 Run `<verify command>` before proposing any change as complete.
 It must exit 0; a check that was skipped or could not run is a failure.
 
+Write everything a person reads in Simplified Technical English (ASD-STE100): short sentences, one idea in each, the active voice, and one word for one thing.
+Keep technical names, commands, code, and quoted output exactly as they are.
+
 Stop and ask instead of working around any of these:
 
 1. The task contradicts an accepted decision in `docs/decisions.md`, or needs a choice the ledger does not cover. Record or supersede the decision first (`python3 .orchestrate/scaffold.py next-id`, then `impact D-000N` for a change); never implement first and record afterwards.

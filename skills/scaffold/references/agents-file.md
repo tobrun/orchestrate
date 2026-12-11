@@ -23,6 +23,7 @@ The block states, in this order:
 - That the project is scaffolded, and the command that confirms it.
 - That every change goes through the orchestrate skill when it is installed, however small. An agent asked for a quick fix reads this file before it reads any skill description, so this is the line that routes the work.
 - The single verify command, and that it must exit 0.
+- That everything a person reads is written in Simplified Technical English (ASD-STE100), with technical names, commands, code, and quoted output kept as they are.
 - The three stop conditions: a conflict with or a gap in the ledger, a check that could only pass by being weakened, and work that would rest on something unsettled.
 - A table of pointers: the ledger, the discovery record, the contract with its explanation, the verification plan, the feature map, and the backlog.
 - The order of an architecture change, and the public-entry rule.

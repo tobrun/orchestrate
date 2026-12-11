@@ -38,6 +38,16 @@ Ask the user to decide those three, with your recommendation first.
 If the user delegates a choice, examine it just as thoroughly, then record it with `Decided by: agent` so a human can find and review it later.
 The purpose of the product, its users, and its trust boundaries are never decided by the agent alone.
 
+## Language
+
+Write everything a person reads in Simplified Technical English (ASD-STE100): messages, questions, plans, decisions, reports, and pull request descriptions.
+Write short sentences: at most 20 words for an instruction and at most 25 words for a description.
+Put one instruction or one idea in each sentence.
+Use the active voice and simple verb tenses.
+Use one word for one thing, and use the same word each time.
+Do not use idioms, and do not put more than three nouns in a row.
+Keep technical names, commands, code, and quoted output exactly as they are.
+
 ## Procedure
 
 Resolve bundled resources from this skill's root, located from the path to this SKILL.md.

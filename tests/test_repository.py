@@ -58,6 +58,20 @@ class SkillStructureTest(unittest.TestCase):
                             with self.subTest(skill=skill.name, ref=ref):
                                 self.assertTrue((dest / ref).exists())
 
+    def test_every_skill_carries_the_same_language_rule(self) -> None:
+        # Skills are self-contained, so the rule is repeated in each one; this keeps the copies identical.
+        sections = {}
+        for skill in sorted((ROOT / "skills").iterdir()):
+            body = (skill / "SKILL.md").read_text()
+            with self.subTest(skill=skill.name):
+                self.assertEqual(body.count("\n## Language\n"), 1)
+                section = body.split("\n## Language\n", 1)[1].split("\n## ", 1)[0]
+                self.assertIn("Simplified Technical English (ASD-STE100)", section)
+                sections[skill.name] = section
+        self.assertEqual(len(set(sections.values())), 1, sorted(sections))
+        block = (ROOT / "skills/scaffold/assets/agents-block.md").read_text()
+        self.assertIn("Simplified Technical English (ASD-STE100)", block)
+
 
 class ValidatorRejectsBrokenInputTest(unittest.TestCase):
     """The gates must fail on the mistakes they exist to catch."""

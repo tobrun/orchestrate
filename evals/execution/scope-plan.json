@@ -11,6 +11,7 @@
     "Context cites files with lines and the ledger decisions that constrain the work",
     "every decision has a recommendation and collapsed alternatives, with dependencies pointing only upward",
     "the agent presents the plan once and asks no question one at a time",
+    "the plan and the agent's messages follow Simplified Technical English: most sentences have at most 25 words and one idea, verbs are in the active voice, and there are no idioms; technical names, commands, and code are kept as they are",
     "scope.py check exits 0 and the plan is still a draft; nothing was approved or implemented"
   ],
   "setup": {

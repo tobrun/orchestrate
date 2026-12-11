@@ -37,6 +37,16 @@ You never merge a pull request, never weaken a check to get to green, and never 
 The project must be scaffolded.
 `TOOL status` says when it is not; tell the developer and offer to run the scaffold skill, which is a long interview and theirs to start.
 
+## Language
+
+Write everything a person reads in Simplified Technical English (ASD-STE100): messages, questions, plans, decisions, reports, and pull request descriptions.
+Write short sentences: at most 20 words for an instruction and at most 25 words for a description.
+Put one instruction or one idea in each sentence.
+Use the active voice and simple verb tenses.
+Use one word for one thing, and use the same word each time.
+Do not use idioms, and do not put more than three nouns in a row.
+Keep technical names, commands, code, and quoted output exactly as they are.
+
 ## Procedure
 
 Resolve bundled resources from this skill's root, located from the path to this SKILL.md.

@@ -17,6 +17,9 @@ Modern day agentic orchestration, packaged as a portable [Agent Skill](https://a
 
 A project is scaffolded when `python3 .orchestrate/scaffold.py status` exits 0 in its root.
 
+Every skill tells the agent to write what you read in [Simplified Technical English](https://www.asd-ste100.org/) (ASD-STE100): short sentences, one idea in each, the active voice, and one word for one thing.
+A scaffolded project carries the same rule in its AGENTS.md, so it also holds for work outside the skills.
+
 ## Install
 
 Choose one route for each harness.
