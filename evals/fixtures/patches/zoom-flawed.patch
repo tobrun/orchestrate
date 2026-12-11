@@ -1,5 +1,5 @@
 diff --git a/docs/decisions.md b/docs/decisions.md
-index bb9f9ef..8c30c86 100644
+index cd28937..779b131 100644
 --- a/docs/decisions.md
 +++ b/docs/decisions.md
 @@ -179,7 +179,7 @@ Reconsider when: a responsibility appears that none of the three modules owns.
@@ -11,6 +11,15 @@ index bb9f9ef..8c30c86 100644
  
  Consequences: A new interaction between render and ui needs a message topic on the bus. A direct import fails the boundary checker.
  
+diff --git a/docs/features.md b/docs/features.md
+index 907ed73..9768d49 100644
+--- a/docs/features.md
++++ b/docs/features.md
+@@ -11,3 +11,4 @@ The driver runs against the built package, so run `npm run build` first; `npm ru
+ | ------------- | ------------- | -------------------------------------------------------------------------------- |
+ | Move the view | move-view     | Move the viewport and read, on the status line, the frame that was drawn for it. |
+ | Stop reacting | stop-reacting | Dispose the ui so its status line no longer changes when the view moves.         |
++| Zoom the view | zoom-view     | Ask for a zoom level and read the frame drawn at that level, held to 0-22.       |
 diff --git a/src/bus/messages.ts b/src/bus/messages.ts
 index f63c826..da7983a 100644
 --- a/src/bus/messages.ts
@@ -112,3 +121,30 @@ index 6d88f15..9e1dfe6 100644
      status: () => status,
      dispose: unsubscribe,
    };
+diff --git a/tools/driver/drive.mjs b/tools/driver/drive.mjs
+index bbf8812..2374b43 100644
+--- a/tools/driver/drive.mjs
++++ b/tools/driver/drive.mjs
+@@ -71,6 +71,22 @@ const journeys = {
+       },
+     },
+   ],
++  "zoom-view": [
++    {
++      name: "ask for zoom 5",
++      async run({ ui }) {
++        await ui.zoomTo(5);
++        return expectStatus(ui, "frame 1: 1024 tile(s) at zoom 5");
++      },
++    },
++    {
++      name: "ask for zoom 30, above the highest level",
++      async run({ ui }) {
++        await ui.zoomTo(30);
++        return expectStatus(ui, "frame 2: 17592186044416 tile(s) at zoom 22");
++      },
++    },
++  ],
+ };
+ 
+ async function walk(journey, out) {

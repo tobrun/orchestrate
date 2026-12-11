@@ -74,6 +74,7 @@ Look at every capture before recording it: it must show the claimed behavior, an
 A screenshot or a video is the expected evidence.
 Use `--kind transcript` alone only when the change has no observable surface at all, and then `open` requires `--no-visual` with the reason.
 A library or a command-line tool does have an observable surface: a terminal running it against the built product, before and after, is a screenshot.
+A criterion that has no capture of its own, such as one about tests, is named under limits in the description together with what does stand behind it; saying so only in your final message leaves the reviewer without it.
 
 ### 3. Write the description
 

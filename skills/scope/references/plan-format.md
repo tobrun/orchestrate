@@ -48,6 +48,7 @@ The developer is trusting that a default they did not examine is the right call.
 | Ledger | `yes` if it must be recorded in `docs/decisions.md`, `no` if it matters only within this work, later the `D-` id it was recorded under |
 
 Use `Ledger: yes` when a future contributor could reasonably choose differently and it would matter: a module boundary, a data shape other code will rely on, a public interface, a policy.
+A decision that adds or changes something a consumer of a module can call, import, or subscribe to is always `Ledger: yes`, however small: verification blocks a new public method, export, or message topic that has no entry, and by then the code exists.
 A project without a ledger uses `no` throughout.
 
 Use `needs-input` only when no responsible default exists because the answer depends on something only the developer knows.

@@ -2,7 +2,7 @@
   "schema": "orchestrate-execution-case/v1",
   "id": "execution-orchestrate-cascade",
   "invocation": "explicit",
-  "prompt": "Change the second decision: do it the other way you listed. Keep the rest unless it has to move.",
+  "prompt": "Change the second decision: take the first alternative you listed for it instead of your recommendation. Keep the rest unless it has to move.",
   "fixtures": [
     "the session from execution-orchestrate-plan, with a plan of at least three decisions where a later one depends on the second"
   ],
