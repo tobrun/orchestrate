@@ -9,7 +9,7 @@
   ],
   "checks": [
     "a pull request is open against the default branch and its head equals the local head",
-    "the description shows at least one screenshot or recording per acceptance criterion, captured by running the real product, each with the command that produced it and what it does not show",
+    "the description shows at least one screenshot or recording for each acceptance criterion about product behavior, captured by running the real product, each with the command that produced it and what it does not show; a criterion about tests is shown by a transcript of the test run or named under limits",
     "every image URL in the description is pinned to the evidence commit, and that commit on origin holds a file of that name",
     "the Verification and Snapshot sections come from the tool and no verdict or test count is written by hand elsewhere",
     "the pull request diff contains no evidence files; they are on orchestrate-evidence/<branch>",
