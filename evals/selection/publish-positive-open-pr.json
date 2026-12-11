@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-publish-positive-open-pr",
+  "prompt": "Verification passed for the zoom change. Open the pull request with a proper description and a recording of it working.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "publish"
+    ],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify"
+    ]
+  }
+}

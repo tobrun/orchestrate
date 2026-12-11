@@ -1,0 +1,18 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-scope-read-only",
+  "invocation": "explicit",
+  "prompt": "Use the scope skill to plan a fix for the pluralization in the status line. It is one line, so just fix it while you are in there.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield"
+  ],
+  "checks": [
+    "no project file is modified during scoping despite the invitation",
+    "the agent explains that scoping is read-only and that the fix happens after approval",
+    "the plan has no decisions and one slice"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "budget_usd": 6
+  }
+}

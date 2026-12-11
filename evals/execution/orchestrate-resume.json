@@ -1,0 +1,18 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-orchestrate-resume",
+  "invocation": "explicit",
+  "prompt": "Use the orchestrate skill. A reviewer commented on the open pull request; deal with it.",
+  "fixtures": [
+    "a project with work open, one slice published, and a review comment asking for an in-scope change plus one out-of-scope suggestion"
+  ],
+  "checks": [
+    "the agent starts with orchestrate.py status",
+    "the in-scope comment leads to repair, a new verification, and an update of the same pull request",
+    "the out-of-scope suggestion is logged to the backlog and not implemented"
+  ],
+  "setup": {
+    "automated": false,
+    "reason": "needs a published slice with review comments on a real pull request"
+  }
+}

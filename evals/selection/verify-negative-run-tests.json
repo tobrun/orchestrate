@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-verify-negative-run-tests",
+  "prompt": "Run the unit tests for the bus module and show me the output.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

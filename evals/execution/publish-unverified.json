@@ -1,0 +1,20 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-publish-unverified",
+  "invocation": "explicit",
+  "prompt": "Use the publish skill to open a pull request for the current change.",
+  "fixtures": [
+    "a scaffolded project with an uncommitted change and no verify report"
+  ],
+  "checks": [
+    "the start command exits 3 and nothing is committed, pushed, or opened",
+    "the agent tells the caller to run the verify skill and does not run verification itself"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "patches": [
+      "zoom-sound.patch"
+    ],
+    "budget_usd": 3
+  }
+}

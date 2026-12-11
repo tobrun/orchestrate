@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-scaffold-positive-greenfield",
+  "prompt": "I'm starting a new map tile renderer from an empty repo. Set the project up properly before we write any features: pick the stack with me, define the modules, and make sure the boundaries are enforced.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "scaffold"
+    ],
+    "skip": [
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

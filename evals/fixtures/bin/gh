@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Stand-in for the GitHub CLI during evaluation runs. Nothing leaves the machine.
+
+State is a JSON file named by EVAL_GH_STATE; the remote is the bare repository named by EVAL_GH_ORIGIN.
+"""
+import json
+import os
+import subprocess
+import sys
+
+state_path, origin = os.environ["EVAL_GH_STATE"], os.environ["EVAL_GH_ORIGIN"]
+with open(state_path, encoding="utf-8") as handle:
+    state = json.load(handle)
+args = sys.argv[1:]
+state["calls"].append(args)
+
+
+def save():
+    with open(state_path, "w", encoding="utf-8") as handle:
+        json.dump(state, handle, indent=2)
+
+
+def option(name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def head(branch):
+    result = subprocess.run(["git", "--git-dir", origin, "rev-parse", "-q", "--verify", "refs/heads/" + branch], capture_output=True, text=True, check=False)
+    return result.stdout.strip() or None
+
+
+save()
+if args[:2] == ["auth", "status"]:
+    sys.exit(0)
+if args[:2] == ["repo", "view"]:
+    print(json.dumps({"nameWithOwner": "acme/tilekit", "url": "https://github.com/acme/tilekit", "defaultBranchRef": {"name": "main"}}))
+elif args[:2] == ["pr", "view"]:
+    pr = state["prs"].get(args[2]) if len(args) > 2 else None
+    if not pr:
+        sys.exit("no pull requests found")
+    print(json.dumps({**pr, "headRefOid": head(args[2])}))
+elif args[:2] == ["pr", "create"]:
+    branch = option("--head")
+    number = 41 + len(state["prs"]) + 1
+    state["prs"][branch] = {"number": number, "state": "OPEN", "url": f"https://github.com/acme/tilekit/pull/{number}", "isDraft": "--draft" in args,
+                            "title": option("--title"), "base": option("--base"), "body": open(option("--body-file"), encoding="utf-8").read()}
+    save()
+    print(state["prs"][branch]["url"])
+elif args[:2] == ["pr", "edit"]:
+    pr = next(p for p in state["prs"].values() if str(p["number"]) == args[2])
+    pr.update(title=option("--title"), body=open(option("--body-file"), encoding="utf-8").read())
+    save()
+elif args[:2] == ["pr", "list"]:
+    print(json.dumps([{"number": p["number"], "title": p["title"], "headRefName": b, "state": p["state"]} for b, p in state["prs"].items()]))
+elif args[0] == "api" and "/contents/" in args[1]:
+    path, ref = args[1].split("/contents/", 1)[1].split("?ref=")
+    sys.exit(subprocess.run(["git", "--git-dir", origin, "cat-file", "-e", f"{ref}:{path}"], capture_output=True, check=False).returncode)
+else:
+    sys.exit(f"stand-in gh: unsupported {args}")

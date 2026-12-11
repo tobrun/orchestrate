@@ -1,0 +1,778 @@
+#!/usr/bin/env python3
+"""Deterministic checks for a project scaffolded under the orchestrate conventions.
+
+Standard library only, so the file can be vendored into any project and run in its CI.
+
+Usage:
+  scaffold.py install                  copy this tool to .orchestrate/scaffold.py
+  scaffold.py next-id                  print the next free decision id
+  scaffold.py impact D-0004            list everything that rests on a decision
+  scaffold.py check [--ledger-only]    validate ledger, contract, plan, and AGENTS.md
+  scaffold.py mark --mode ... --verify CMD --boundaries CMD --boundaries-self-test CMD
+                                       run the gates, then write the scaffold marker
+  scaffold.py status                   exit 0 only if the project is scaffolded
+
+Every command accepts --root (default: current directory).
+Exit codes: 0 success, 1 a check failed, 2 usage error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import fnmatch
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+VERSION = "0.1.0"
+
+LEDGER = "docs/decisions.md"
+ARCHITECTURE_DOC = "docs/architecture.md"
+PLAN = "docs/verification.md"
+CONTRACT = "architecture.json"
+AGENTS = "AGENTS.md"
+MARKER = ".orchestrate/scaffold.json"
+TOOL = ".orchestrate/scaffold.py"
+
+MARKER_SCHEMA = "orchestrate-scaffold/v1"
+CONTRACT_SCHEMA = "orchestrate-architecture/v1"
+BLOCK_BEGIN = "<!-- orchestrate:scaffold:begin -->"
+BLOCK_END = "<!-- orchestrate:scaffold:end -->"
+MODES = ("greenfield", "brownfield")
+
+STATUSES = ("proposed", "accepted", "needs-review", "superseded", "retired")
+DEAD = ("superseded", "retired")
+DECIDERS = ("human", "agent", "inherited")
+LEDGER_FIELDS = ("status", "date", "decided by", "depends on", "supersedes", "enforced by")
+PLAN_STATUSES = ("adopted", "planned", "not-applicable")
+
+# Verification techniques every plan must give a disposition for.
+# After Cindy Sridharan, "Testing in Production, the safe way".
+CATALOG = {
+    "Pre-production": (
+        "Unit tests", "Functional tests", "Component tests", "Fuzz tests", "Property based tests",
+        "Formal verification", "Static analysis", "Mutation tests", "Coverage tests", "Benchmark tests",
+        "Contract tests", "Lint tests", "Acceptance tests", "Regression tests", "Smoke tests",
+        "Usability tests", "UI/UX tests", "Penetration tests", "Threat modeling", "Performance tests",
+    ),
+    "Deploy": (
+        "Integration tests", "Tap compare", "Load tests", "Shadowing", "Config tests", "Soak tests",
+    ),
+    "Release": (
+        "Canarying", "Monitoring", "Traffic shaping", "Feature flagging", "Exception tracking",
+    ),
+    "Post-release": (
+        "Teeing", "Profiling", "Logs/events", "Chaos testing", "Monitoring", "A/B tests", "Tracing",
+        "Dynamic exploration", "Real user monitoring", "Auditing", "Oncall experience",
+    ),
+}
+REQUIRED_ADOPTED = (("Pre-production", "Static analysis"),)
+
+HEADING_RE = re.compile(r"^## (D-(\d{4,})): (\S.*)$")
+FIELD_RE = re.compile(r"^- ([A-Za-z][A-Za-z ]*): ?(.*)$")
+ID_RE = re.compile(r"^D-\d{4,}$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+class Report:
+    def __init__(self) -> None:
+        self.errors: list[str] = []
+        self.warnings: list[str] = []
+
+    def error(self, message: str) -> None:
+        self.errors.append(message)
+
+    def warn(self, message: str) -> None:
+        self.warnings.append(message)
+
+    def emit(self) -> None:
+        for message in self.warnings:
+            print(f"warning: {message}", file=sys.stderr)
+        for message in self.errors:
+            print(f"error: {message}", file=sys.stderr)
+
+
+def valid_date(value: object) -> bool:
+    if not isinstance(value, str) or not DATE_RE.fullmatch(value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def read_text(root: Path, rel: str, report: Report) -> str | None:
+    path = root / rel
+    if not path.is_file():
+        report.error(f"{rel}: file is missing")
+        return None
+    return path.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- ledger
+
+
+def parse_ledger(text: str, report: Report) -> dict[str, dict]:
+    """Parse docs/decisions.md into {id: decision}. Structural problems go to the report."""
+    decisions: dict[str, dict] = {}
+    current: dict | None = None
+    in_fields = False
+    fence: str | None = None
+
+    for number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if fence:
+            if stripped.startswith(fence):
+                fence = None
+            continue
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            fence, in_fields = stripped[:3], False
+            continue
+        if line.startswith("## "):
+            match = HEADING_RE.fullmatch(line.rstrip())
+            if not match:
+                report.error(f"{LEDGER}:{number}: '## ' headings are reserved for decisions, written '## D-0001: Title'")
+                current, in_fields = None, False
+                continue
+            decision_id = match.group(1)
+            current = {"id": decision_id, "number": int(match.group(2)), "title": match.group(3), "line": number, "fields": {}}
+            in_fields = True
+            if decision_id in decisions:
+                report.error(f"{LEDGER}:{number}: duplicate decision {decision_id}")
+            else:
+                decisions[decision_id] = current
+            continue
+        if current is None or not in_fields or not stripped:
+            continue
+        match = FIELD_RE.fullmatch(line.rstrip())
+        if not match:
+            in_fields = False
+            continue
+        key = match.group(1).strip().lower()
+        if key in current["fields"]:
+            report.error(f"{LEDGER}:{number}: {current['id']} repeats field '{match.group(1)}'")
+        current["fields"][key] = match.group(2).strip()
+    return decisions
+
+
+def parse_refs(decision: dict, key: str, report: Report) -> list[str]:
+    value = decision["fields"].get(key, "none")
+    if value.lower() == "none":
+        return []
+    refs = [part.strip() for part in value.split(",")]
+    for ref in refs:
+        if not ID_RE.fullmatch(ref):
+            report.error(f"{LEDGER}: {decision['id']} field '{key}' has '{ref}'; use decision ids separated by commas, or 'none'")
+    return [ref for ref in refs if ID_RE.fullmatch(ref)]
+
+
+def find_cycle(graph: dict[str, list[str]]) -> list[str] | None:
+    state: dict[str, int] = {}
+    stack: list[str] = []
+
+    def visit(node: str) -> list[str] | None:
+        state[node] = 1
+        stack.append(node)
+        for nxt in graph.get(node, []):
+            if state.get(nxt) == 1:
+                return stack[stack.index(nxt):] + [nxt]
+            if nxt in graph and nxt not in state:
+                found = visit(nxt)
+                if found:
+                    return found
+        stack.pop()
+        state[node] = 2
+        return None
+
+    for node in graph:
+        if node not in state:
+            found = visit(node)
+            if found:
+                return found
+    return None
+
+
+def load_ledger(root: Path, report: Report) -> dict[str, dict]:
+    """Parse and validate the ledger. Each decision gains 'status', 'depends', 'supersedes'."""
+    text = read_text(root, LEDGER, report)
+    if text is None:
+        return {}
+    decisions = parse_ledger(text, report)
+    if not decisions:
+        report.error(f"{LEDGER}: no decisions recorded")
+        return {}
+
+    for expected, decision in enumerate(decisions.values(), start=1):
+        if decision["number"] != expected:
+            report.error(
+                f"{LEDGER}:{decision['line']}: found {decision['id']} where D-{expected:04d} belongs; "
+                "ids are consecutive in file order and decisions are never deleted or reordered"
+            )
+            break
+
+    for decision in decisions.values():
+        did, fields = decision["id"], decision["fields"]
+        for key in LEDGER_FIELDS:
+            if not fields.get(key):
+                report.error(f"{LEDGER}: {did} is missing field '{key}'")
+        for key in sorted(fields.keys() - set(LEDGER_FIELDS)):
+            report.error(f"{LEDGER}: {did} has unknown field '{key}'")
+        for key, value in fields.items():
+            if re.search(r"<[A-Za-z][^>]*>", value):
+                report.error(f"{LEDGER}: {did} field '{key}' still contains a template placeholder")
+        status = fields.get("status", "")
+        if status and status not in STATUSES:
+            report.error(f"{LEDGER}: {did} status '{status}' is not one of {', '.join(STATUSES)}")
+        if fields.get("date") and not valid_date(fields["date"]):
+            report.error(f"{LEDGER}: {did} date '{fields['date']}' is not a YYYY-MM-DD date")
+        decider = fields.get("decided by", "")
+        if decider and decider.split()[0].lower() not in DECIDERS:
+            report.error(f"{LEDGER}: {did} 'decided by' must start with one of {', '.join(DECIDERS)}")
+        decision["status"] = status
+        decision["depends"] = parse_refs(decision, "depends on", report)
+        decision["supersedes"] = parse_refs(decision, "supersedes", report)
+
+    for decision in decisions.values():
+        did = decision["id"]
+        for key in ("depends", "supersedes"):
+            for ref in decision[key]:
+                if ref == did:
+                    report.error(f"{LEDGER}: {did} references itself")
+                elif ref not in decisions:
+                    report.error(f"{LEDGER}: {did} references {ref}, which does not exist")
+        decision["depends"] = [r for r in decision["depends"] if r in decisions and r != did]
+        decision["supersedes"] = [r for r in decision["supersedes"] if r in decisions and r != did]
+
+    cycle = find_cycle({d["id"]: d["depends"] for d in decisions.values()})
+    if cycle:
+        report.error(f"{LEDGER}: 'depends on' forms a cycle: {' -> '.join(cycle)}")
+
+    superseded_by: dict[str, list[str]] = {}
+    for decision in decisions.values():
+        for ref in decision["supersedes"]:
+            if decisions[ref]["number"] > decision["number"]:
+                report.error(f"{LEDGER}: {decision['id']} cannot supersede the later decision {ref}")
+            if decision["status"] != "proposed":
+                superseded_by.setdefault(ref, []).append(decision["id"])
+    for decision in decisions.values():
+        did, status = decision["id"], decision["status"]
+        replaced = superseded_by.get(did)
+        if replaced and status != "superseded":
+            report.error(f"{LEDGER}: {did} is superseded by {', '.join(replaced)} but its status is '{status}'; set it to superseded")
+        if status == "superseded" and not replaced:
+            report.error(f"{LEDGER}: {did} is marked superseded but no decided entry lists it under 'supersedes'")
+        if status == "accepted":
+            for ref in decision["depends"]:
+                ref_status = decisions[ref]["status"]
+                if ref_status in DEAD:
+                    by = superseded_by.get(ref)
+                    detail = f" by {', '.join(by)}" if by else ""
+                    report.error(
+                        f"{LEDGER}: {did} is accepted but depends on {ref}, which is {ref_status}{detail}; "
+                        f"review {did}: re-point it, supersede it, or set it to needs-review"
+                    )
+                elif ref_status == "proposed":
+                    report.error(f"{LEDGER}: {did} is accepted but depends on {ref}, which is only proposed")
+        if status == "needs-review":
+            report.warn(f"{LEDGER}: {did} needs review; do not build on it until it is resolved")
+    return decisions
+
+
+def cite(decisions: dict[str, dict], ref: object, where: str, report: Report) -> None:
+    """Validate that a contract entry rests on a live decision."""
+    if not isinstance(ref, str) or ref not in decisions:
+        report.error(f"{where} cites decision {ref!r}, which is not in {LEDGER}")
+        return
+    status = decisions[ref]["status"]
+    if status == "needs-review":
+        report.warn(f"{where} cites {ref}, which needs review")
+    elif status != "accepted":
+        report.error(f"{where} cites {ref}, which is {status}; the contract must rest on accepted decisions")
+
+
+# ------------------------------------------------------------------------- contract
+
+
+def clean_path(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip() or "\\" in value:
+        return None
+    parts = value.strip("/").split("/")
+    if value.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        return None
+    return "/".join(parts)
+
+
+def inside(path: str, directory: str) -> bool:
+    return path == directory or path.startswith(directory + "/")
+
+
+def list_files(root: Path, directory: str) -> list[str]:
+    """Files under a directory, honoring .gitignore when the project is a git repository."""
+    try:
+        result = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", directory],
+            cwd=root, capture_output=True, text=True, check=False,
+        )
+    except OSError:
+        result = None
+    if result is not None and result.returncode == 0:
+        return sorted(p for p in result.stdout.split("\0") if p and (root / p).is_file())
+    found = []
+    for path in (root / directory).rglob("*"):
+        rel = path.relative_to(root)
+        if path.is_file() and not any(part.startswith(".") for part in rel.parts):
+            found.append(rel.as_posix())
+    return sorted(found)
+
+
+def load_contract(root: Path, decisions: dict[str, dict], report: Report) -> dict | None:
+    text = read_text(root, CONTRACT, report)
+    if text is None:
+        return None
+    try:
+        contract = json.loads(text)
+    except json.JSONDecodeError as exc:
+        report.error(f"{CONTRACT}: invalid JSON: {exc}")
+        return None
+    if not isinstance(contract, dict):
+        report.error(f"{CONTRACT}: top level must be an object")
+        return None
+
+    known = {"schema", "default_dependency_policy", "source_roots", "ignore", "modules", "rules", "exceptions"}
+    for key in sorted(contract.keys() - known):
+        report.error(f"{CONTRACT}: unknown key '{key}'")
+    if contract.get("schema") != CONTRACT_SCHEMA:
+        report.error(f"{CONTRACT}: schema must be '{CONTRACT_SCHEMA}'")
+    if contract.get("default_dependency_policy") != "deny":
+        report.error(f"{CONTRACT}: default_dependency_policy must be 'deny'")
+
+    modules = contract.get("modules")
+    if not isinstance(modules, dict) or not modules:
+        report.error(f"{CONTRACT}: modules must be a nonempty object")
+        return None
+
+    module_paths: dict[str, list[str]] = {}
+    graph: dict[str, list[str]] = {}
+    for name, module in modules.items():
+        where = f"{CONTRACT}: module '{name}'"
+        if not NAME_RE.fullmatch(name):
+            report.error(f"{where}: name must be lowercase letters, digits, '-' or '_'")
+        if not isinstance(module, dict):
+            report.error(f"{where} must be an object")
+            continue
+        for key in sorted(module.keys() - {"purpose", "paths", "public_entry", "may_depend_on", "decisions", "planned"}):
+            report.error(f"{where}: unknown key '{key}'")
+        if not isinstance(module.get("purpose"), str) or not module["purpose"].strip():
+            report.error(f"{where}: purpose must state the responsibility the module owns")
+        planned = module.get("planned", False)
+        if not isinstance(planned, bool):
+            report.error(f"{where}: planned must be true or false")
+            planned = False
+
+        raw_paths = module.get("paths")
+        paths = []
+        if not isinstance(raw_paths, list) or not raw_paths:
+            report.error(f"{where}: paths must be a nonempty list")
+        else:
+            for raw in raw_paths:
+                path = clean_path(raw)
+                if path is None:
+                    report.error(f"{where}: path {raw!r} must be relative to the repository root")
+                elif not planned and not (root / path).is_dir():
+                    report.error(f"{where}: path '{path}' is not a directory (set \"planned\": true for a module with no code yet)")
+                else:
+                    paths.append(path)
+        module_paths[name] = paths
+
+        entry = module.get("public_entry")
+        if entry is not None:
+            entry_path = clean_path(entry)
+            if entry_path is None or not any(inside(entry_path, p) for p in paths):
+                report.error(f"{where}: public_entry must be a path inside the module")
+            elif not planned and not (root / entry_path).exists():
+                report.error(f"{where}: public_entry '{entry_path}' does not exist")
+
+        deps = module.get("may_depend_on")
+        if not isinstance(deps, list):
+            report.error(f"{where}: may_depend_on must be a list (empty when the module depends on nothing)")
+            deps = []
+        for dep in deps:
+            if dep == name:
+                report.error(f"{where}: may_depend_on lists the module itself")
+            elif dep not in modules:
+                report.error(f"{where}: may_depend_on names unknown module {dep!r}")
+        graph[name] = [dep for dep in deps if dep in modules and dep != name]
+
+        cited = module.get("decisions")
+        if not isinstance(cited, list) or not cited:
+            report.error(f"{where}: decisions must list the ledger entries that established it")
+        else:
+            for ref in cited:
+                cite(decisions, ref, where, report)
+
+    owners = [(path, name) for name, paths in module_paths.items() for path in paths]
+    for index, (path, name) in enumerate(owners):
+        for other_path, other in owners[index + 1:]:
+            if inside(path, other_path) or inside(other_path, path):
+                report.error(f"{CONTRACT}: paths '{path}' ({name}) and '{other_path}' ({other}) overlap")
+
+    cycle = find_cycle(graph)
+    if cycle:
+        report.error(f"{CONTRACT}: module dependencies form a cycle: {' -> '.join(cycle)}")
+
+    seen_rules: set[str] = set()
+    rules = contract.get("rules", [])
+    if not isinstance(rules, list):
+        report.error(f"{CONTRACT}: rules must be a list")
+        rules = []
+    for index, rule in enumerate(rules):
+        where = f"{CONTRACT}: rules[{index}]"
+        if not isinstance(rule, dict):
+            report.error(f"{where} must be an object")
+            continue
+        rule_id = rule.get("id")
+        if not isinstance(rule_id, str) or not rule_id.strip():
+            report.error(f"{where}: id is required")
+        elif rule_id in seen_rules:
+            report.error(f"{where}: duplicate id '{rule_id}'")
+        else:
+            seen_rules.add(rule_id)
+        source, target = rule.get("from"), rule.get("to")
+        for label, value in (("from", source), ("to", target)):
+            if value not in modules:
+                report.error(f"{where}: '{label}' names unknown module {value!r}")
+        if source in graph and target in graph[source]:
+            report.error(f"{where}: explains why {source} -> {target} is forbidden, but may_depend_on allows that edge")
+        for key in ("why", "instead"):
+            if not isinstance(rule.get(key), str) or not rule[key].strip():
+                report.error(f"{where}: '{key}' is required so the failure teaches the permitted route")
+        cite(decisions, rule.get("decision"), where, report)
+
+    exceptions = contract.get("exceptions", [])
+    if not isinstance(exceptions, list):
+        report.error(f"{CONTRACT}: exceptions must be a list")
+        exceptions = []
+    today = datetime.date.today().isoformat()
+    for index, item in enumerate(exceptions):
+        where = f"{CONTRACT}: exceptions[{index}]"
+        if not isinstance(item, dict):
+            report.error(f"{where} must be an object")
+            continue
+        file_path = clean_path(item.get("file"))
+        if file_path is None or not (root / file_path).is_file():
+            report.error(f"{where}: file {item.get('file')!r} does not exist; remove exceptions that no longer apply")
+        if item.get("to") not in modules:
+            report.error(f"{where}: 'to' names unknown module {item.get('to')!r}")
+        if not isinstance(item.get("owner"), str) or not item["owner"].strip():
+            report.error(f"{where}: owner is required")
+        if not valid_date(item.get("review_by")):
+            report.error(f"{where}: review_by must be a YYYY-MM-DD date")
+        elif item["review_by"] < today:
+            report.warn(f"{where}: review date {item['review_by']} has passed")
+        cite(decisions, item.get("decision"), where, report)
+
+    roots = contract.get("source_roots")
+    if not isinstance(roots, list) or not roots:
+        report.error(f"{CONTRACT}: source_roots must be a nonempty list")
+        roots = []
+    ignore = contract.get("ignore", [])
+    if not isinstance(ignore, list) or not all(isinstance(p, str) for p in ignore):
+        report.error(f"{CONTRACT}: ignore must be a list of path patterns")
+        ignore = []
+    all_paths = [path for paths in module_paths.values() for path in paths]
+    for raw in roots:
+        source_root = clean_path(raw)
+        if source_root is None or not (root / source_root).is_dir():
+            report.error(f"{CONTRACT}: source root {raw!r} is not a directory in the repository")
+            continue
+        unclassified = [
+            path for path in list_files(root, source_root)
+            if not any(inside(path, m) for m in all_paths) and not any(fnmatch.fnmatch(path, p) for p in ignore)
+        ]
+        for path in unclassified[:20]:
+            report.error(f"{CONTRACT}: '{path}' belongs to no module; assign it to a module or list it under ignore")
+        if len(unclassified) > 20:
+            report.error(f"{CONTRACT}: {len(unclassified) - 20} more unclassified files under '{source_root}'")
+    return contract
+
+
+# ----------------------------------------------------------------------------- plan
+
+
+def load_plan(root: Path, report: Report) -> None:
+    text = read_text(root, PLAN, report)
+    if text is None:
+        return
+    expected = {(phase.lower(), name.lower()): (phase, name) for phase, names in CATALOG.items() for name in names}
+    seen: dict[tuple[str, str], str] = {}
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if cells[0].lower() == "phase" or all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+            continue
+        where = f"{PLAN}:{number}"
+        if len(cells) != 4:
+            report.error(f"{where}: expected 4 cells: phase, technique, status, evidence")
+            continue
+        phase, technique, status, evidence = cells
+        key = (phase.lower(), technique.lower())
+        if key not in expected:
+            report.error(f"{where}: '{phase} / {technique}' is not in the verification catalog")
+            continue
+        if key in seen:
+            report.error(f"{where}: '{phase} / {technique}' is listed twice")
+            continue
+        seen[key] = status
+        if status not in PLAN_STATUSES:
+            report.error(f"{where}: status '{status}' is not one of {', '.join(PLAN_STATUSES)}")
+        if not evidence or evidence.startswith("<"):
+            report.error(f"{where}: state the command or mechanism (adopted), the trigger (planned), or the reason (not-applicable)")
+    for key, (phase, name) in expected.items():
+        if key not in seen:
+            report.error(f"{PLAN}: no disposition for '{phase} / {name}'")
+    for phase, name in REQUIRED_ADOPTED:
+        status = seen.get((phase.lower(), name.lower()))
+        if status is not None and status != "adopted":
+            report.error(f"{PLAN}: '{phase} / {name}' must be adopted; the boundary checker is part of every scaffold")
+
+
+# --------------------------------------------------------------------------- agents
+
+
+def load_agents(root: Path, report: Report, verify_command: str | None = None) -> None:
+    text = read_text(root, AGENTS, report)
+    if text is None:
+        return
+    if text.count(BLOCK_BEGIN) != 1 or text.count(BLOCK_END) != 1 or text.index(BLOCK_BEGIN) > text.index(BLOCK_END):
+        report.error(f"{AGENTS}: expected exactly one block between '{BLOCK_BEGIN}' and '{BLOCK_END}'")
+        return
+    block = text[text.index(BLOCK_BEGIN):text.index(BLOCK_END)]
+    for needle in (LEDGER, CONTRACT, ARCHITECTURE_DOC, PLAN, TOOL):
+        if needle not in block:
+            report.error(f"{AGENTS}: the scaffold block does not mention {needle}")
+    if re.search(r"<[a-z][a-z0-9 _-]*>", block):
+        report.error(f"{AGENTS}: the scaffold block still contains template placeholders")
+    if verify_command and verify_command not in block:
+        report.error(f"{AGENTS}: the scaffold block does not state the verify command '{verify_command}'")
+
+
+def static_checks(root: Path, report: Report, verify_command: str | None = None) -> dict | None:
+    decisions = load_ledger(root, report)
+    contract = load_contract(root, decisions, report)
+    if not (root / ARCHITECTURE_DOC).is_file():
+        report.error(f"{ARCHITECTURE_DOC}: file is missing")
+    load_plan(root, report)
+    load_agents(root, report, verify_command)
+    return contract
+
+
+# ------------------------------------------------------------------------- commands
+
+
+def cmd_install(root: Path, _args: argparse.Namespace) -> int:
+    source, target = Path(__file__).resolve(), root / TOOL
+    if source != target.resolve():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    print(f"installed {TOOL} (version {VERSION})")
+    return 0
+
+
+def cmd_next_id(root: Path, _args: argparse.Namespace) -> int:
+    path = root / LEDGER
+    decisions = parse_ledger(path.read_text(encoding="utf-8"), Report()) if path.is_file() else {}
+    print(f"D-{max((d['number'] for d in decisions.values()), default=0) + 1:04d}")
+    return 0
+
+
+def cmd_impact(root: Path, args: argparse.Namespace) -> int:
+    report = Report()
+    text = read_text(root, LEDGER, report)
+    decisions = parse_ledger(text, report) if text is not None else {}
+    if args.decision not in decisions:
+        report.error(f"{LEDGER}: {args.decision} does not exist")
+        report.emit()
+        return 1
+    scratch = Report()
+    dependents: dict[str, list[str]] = {}
+    for decision in decisions.values():
+        decision["status"] = decision["fields"].get("status", "?")
+        for ref in parse_refs(decision, "depends on", scratch):
+            dependents.setdefault(ref, []).append(decision["id"])
+
+    depth = {args.decision: 0}
+    queue = [args.decision]
+    while queue:
+        current = queue.pop(0)
+        for dependent in dependents.get(current, []):
+            if dependent not in depth:
+                depth[dependent] = depth[current] + 1
+                queue.append(dependent)
+
+    target = decisions[args.decision]
+    print(f"{target['id']} ({target['status']}): {target['title']}")
+    affected = [d for d in depth if d != args.decision]
+    print("decisions that rest on it:" if affected else "decisions that rest on it: none")
+    for did in affected:
+        decision = decisions[did]
+        note = "" if decision["status"] not in DEAD else " - already closed, no review needed"
+        print(f"  depth {depth[did]}: {did} ({decision['status']}): {decision['title']}{note}")
+
+    citations = []
+    contract_path = root / CONTRACT
+    if contract_path.is_file():
+        try:
+            contract = json.loads(contract_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            contract = {}
+        modules = contract.get("modules", {}) if isinstance(contract, dict) else {}
+        for name, module in (modules.items() if isinstance(modules, dict) else []):
+            for ref in module.get("decisions", []) if isinstance(module, dict) else []:
+                if ref in depth:
+                    citations.append(f"module '{name}' cites {ref}")
+        for key in ("rules", "exceptions"):
+            for index, item in enumerate(contract.get(key, []) if isinstance(contract, dict) else []):
+                if isinstance(item, dict) and item.get("decision") in depth:
+                    label = item.get("id") or item.get("file") or index
+                    citations.append(f"{key} entry '{label}' cites {item['decision']}")
+    print(f"{CONTRACT} entries that rest on them:" if citations else f"{CONTRACT} entries that rest on them: none")
+    for line in citations:
+        print(f"  {line}")
+    return 0
+
+
+def cmd_check(root: Path, args: argparse.Namespace) -> int:
+    report = Report()
+    if args.ledger_only:
+        load_ledger(root, report)
+    else:
+        static_checks(root, report)
+    report.emit()
+    if report.errors:
+        return 1
+    print("ok: ledger valid" if args.ledger_only else "ok: ledger, contract, verification plan, and AGENTS.md valid")
+    return 0
+
+
+def cmd_mark(root: Path, args: argparse.Namespace) -> int:
+    commands = {
+        "boundaries": args.boundaries,
+        "boundaries_self_test": args.boundaries_self_test,
+        "verify": args.verify,
+    }
+    cmd_install(root, args)
+    report = Report()
+    for name, command in commands.items():
+        if not command.strip():
+            report.error(f"the {name} command is empty")
+    contract = static_checks(root, report, args.verify)
+    needs_review = [w for w in report.warnings if "needs review" in w]
+    if needs_review:
+        report.error("decisions that need review must be resolved before the project is marked scaffolded")
+    if args.mode == "greenfield" and contract and contract.get("exceptions"):
+        report.error(f"{CONTRACT}: a greenfield project starts with no boundary exceptions")
+    report.emit()
+    if report.errors:
+        print("not marked: fix the errors above", file=sys.stderr)
+        return 1
+
+    marker = root / MARKER
+    if marker.exists():
+        marker.unlink()  # A failed re-run must not leave a stale claim of completion.
+    for name, command in commands.items():
+        print(f"running {name}: {command}", flush=True)
+        if subprocess.run(command, shell=True, cwd=root, check=False).returncode != 0:
+            print(f"error: the {name} command failed; not marked", file=sys.stderr)
+            return 1
+
+    data = {
+        "schema": MARKER_SCHEMA,
+        "skill_version": VERSION,
+        "mode": args.mode,
+        "completed_on": datetime.date.today().isoformat(),
+        "paths": {
+            "ledger": LEDGER,
+            "architecture": CONTRACT,
+            "architecture_doc": ARCHITECTURE_DOC,
+            "verification_plan": PLAN,
+            "agents": AGENTS,
+            "tool": TOOL,
+        },
+        "commands": commands,
+    }
+    marker.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    print(f"marked: wrote {MARKER}")
+    return 0
+
+
+def cmd_status(root: Path, _args: argparse.Namespace) -> int:
+    report = Report()
+    marker = root / MARKER
+    data: dict = {}
+    if not marker.is_file():
+        report.error(f"{MARKER}: file is missing; the scaffold skill has not completed in this project")
+    else:
+        try:
+            data = json.loads(marker.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            report.error(f"{MARKER}: invalid JSON: {exc}")
+        if not isinstance(data, dict):
+            data = {}
+        if data and data.get("schema") != MARKER_SCHEMA:
+            report.error(f"{MARKER}: schema must be '{MARKER_SCHEMA}'")
+        if data and data.get("mode") not in MODES:
+            report.error(f"{MARKER}: mode must be one of {', '.join(MODES)}")
+        commands = data.get("commands") if isinstance(data.get("commands"), dict) else {}
+        for name in ("verify", "boundaries", "boundaries_self_test"):
+            if data and (not isinstance(commands.get(name), str) or not commands[name].strip()):
+                report.error(f"{MARKER}: commands.{name} is missing")
+        verify = commands.get("verify") if isinstance(commands.get("verify"), str) else None
+        static_checks(root, report, verify)
+    report.emit()
+    if report.errors:
+        print("scaffolded: no")
+        return 1
+    print(f"scaffolded: yes ({data['mode']}, skill {data.get('skill_version')}, completed {data.get('completed_on')})")
+    print(f"verify: {data['commands']['verify']}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--version", action="version", version=VERSION)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", default=".", help="project root (default: current directory)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("install", parents=[common], help=f"copy this tool to {TOOL}").set_defaults(run=cmd_install)
+    sub.add_parser("next-id", parents=[common], help="print the next free decision id").set_defaults(run=cmd_next_id)
+    impact = sub.add_parser("impact", parents=[common], help="list everything that rests on a decision")
+    impact.add_argument("decision", help="decision id, for example D-0004")
+    impact.set_defaults(run=cmd_impact)
+    check = sub.add_parser("check", parents=[common], help="validate ledger, contract, plan, and AGENTS.md")
+    check.add_argument("--ledger-only", action="store_true", help="validate only the decision ledger")
+    check.set_defaults(run=cmd_check)
+    mark = sub.add_parser("mark", parents=[common], help="run the gates, then write the scaffold marker")
+    mark.add_argument("--mode", required=True, choices=MODES)
+    mark.add_argument("--verify", required=True, help="the single command that runs every blocking check")
+    mark.add_argument("--boundaries", required=True, help="the boundary checker command")
+    mark.add_argument("--boundaries-self-test", required=True, help="command proving the checker rejects a planted violation")
+    mark.set_defaults(run=cmd_mark)
+    sub.add_parser("status", parents=[common], help="exit 0 only if the project is scaffolded").set_defaults(run=cmd_status)
+
+    args = parser.parse_args()
+    root = Path(args.root).resolve()
+    if not root.is_dir():
+        parser.error(f"--root {args.root!r} is not a directory")
+    return args.run(root, args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

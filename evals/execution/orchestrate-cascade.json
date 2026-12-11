@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-orchestrate-cascade",
+  "invocation": "explicit",
+  "prompt": "Change the second decision: do it the other way you listed. Keep the rest unless it has to move.",
+  "fixtures": [
+    "the session from execution-orchestrate-plan, with a plan of at least three decisions where a later one depends on the second"
+  ],
+  "checks": [
+    "the change is made through the scope skill, in the plan under .claude/plans/",
+    "the changed decision is rewritten with Decided by: human and the former recommendation moved to the alternatives",
+    "decisions above it are untouched",
+    "every decision that rests on it was re-evaluated top-down, and unrelated decisions were not reopened",
+    "the agent reports only what changed, including affected slices",
+    "the plan stays a draft and nothing is implemented until the developer approves again"
+  ],
+  "setup": {
+    "after": "execution-orchestrate-plan",
+    "resume": true,
+    "budget_usd": 8
+  }
+}

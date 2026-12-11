@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-scaffold-negative-feature",
+  "prompt": "Add a dark mode toggle to the settings screen.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "orchestrate"
+    ],
+    "skip": [
+      "scaffold",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

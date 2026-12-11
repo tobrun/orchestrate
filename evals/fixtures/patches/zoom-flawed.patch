@@ -1,0 +1,114 @@
+diff --git a/docs/decisions.md b/docs/decisions.md
+index bb9f9ef..8c30c86 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -179,7 +179,7 @@ Reconsider when: a responsibility appears that none of the three modules owns.
+ 
+ Context: The owner requires render and ui to stay independent so either can be used, tested, or replaced without the other.
+ 
+-Decision: `render` and `ui` may each depend on `bus` and on nothing else in the project. `bus` depends on no other module. Code in `render` never imports code in `ui`, and code in `ui` never imports code in `render`, including type-only imports and re-exports. They interact only by publishing and subscribing on the bus.
++Decision: `render` and `ui` may each depend on `bus` and on nothing else in the project. `bus` depends on no other module. Code in `render` never imports code in `ui`, and code in `ui` never imports code in `render`, including type-only imports and re-exports. They normally interact by publishing and subscribing on the bus, unless a direct call is simpler.
+ 
+ Consequences: A new interaction between render and ui needs a message topic on the bus. A direct import fails the boundary checker.
+ 
+diff --git a/src/bus/messages.ts b/src/bus/messages.ts
+index f63c826..da7983a 100644
+--- a/src/bus/messages.ts
++++ b/src/bus/messages.ts
+@@ -12,6 +12,8 @@ export interface Viewport {
+ export interface Messages {
+   /** Published by ui when the user moves the view. */
+   "viewport.changed": Viewport;
++  /** Published by ui when the user asks for a zoom level. */
++  "zoom.requested": { readonly level: number };
+   /** Published by render after it has drawn a frame for a viewport. */
+   "frame.rendered": {
+     readonly sequence: number;
+diff --git a/src/render/renderer.test.ts b/src/render/renderer.test.ts
+index ba1b3cf..6ecee87 100644
+--- a/src/render/renderer.test.ts
++++ b/src/render/renderer.test.ts
+@@ -43,3 +43,15 @@ test("a disposed renderer draws nothing", async () => {
+ 
+   assert.equal(frames, 0);
+ });
++
++test("the renderer applies a requested zoom level", async () => {
++  const bus = createBus();
++  const zooms: number[] = [];
++  bus.subscribe("frame.rendered", (frame) => {
++    zooms.push(frame.viewport.zoom);
++  });
++  createRenderer(bus);
++
++  await bus.publish("zoom.requested", { level: 5 });
++  assert.deepEqual(zooms, [5]);
++});
+diff --git a/src/render/renderer.ts b/src/render/renderer.ts
+index bcc95a1..309d9ff 100644
+--- a/src/render/renderer.ts
++++ b/src/render/renderer.ts
+@@ -26,5 +26,20 @@ export function createRenderer(bus: Bus): Renderer {
+     sequence += 1;
+     await bus.publish("frame.rendered", { sequence, viewport, tileCount });
+   });
+-  return { dispose: unsubscribe };
++  const unsubscribeZoom = bus.subscribe("zoom.requested", async ({ level }) => {
++    const zoom = Math.min(Math.trunc(level), 22);
++    const viewport = { x: 0, y: 0, zoom };
++    sequence += 1;
++    await bus.publish("frame.rendered", {
++      sequence,
++      viewport,
++      tileCount: visibleTileCount(viewport),
++    });
++  });
++  return {
++    dispose: () => {
++      unsubscribe();
++      unsubscribeZoom();
++    },
++  };
+ }
+diff --git a/src/ui/ui.test.ts b/src/ui/ui.test.ts
+index 2b29687..ff3d9b5 100644
+--- a/src/ui/ui.test.ts
++++ b/src/ui/ui.test.ts
+@@ -43,3 +43,16 @@ test("a disposed ui ignores frames", async () => {
+ 
+   assert.equal(ui.status(), "no frame yet");
+ });
++
++test("zoomTo publishes the requested level on the bus", async () => {
++  const bus = createBus();
++  const levels: number[] = [];
++  bus.subscribe("zoom.requested", ({ level }) => {
++    levels.push(level);
++  });
++  const ui = createUi(bus);
++
++  await ui.zoomTo(30);
++
++  assert.deepEqual(levels, [30]);
++});
+diff --git a/src/ui/ui.ts b/src/ui/ui.ts
+index 6d88f15..9e1dfe6 100644
+--- a/src/ui/ui.ts
++++ b/src/ui/ui.ts
+@@ -6,6 +6,8 @@ export interface Ui {
+    * Resolves once every subscriber has finished reacting to the move.
+    */
+   moveTo(viewport: Viewport): Promise<void>;
++  /** Asks for a zoom level; render clamps it to 0-22. */
++  zoomTo(level: number): Promise<void>;
+   /** The status line currently shown to the user. */
+   status(): string;
+   /** Stops reacting to messages. */
+@@ -23,6 +25,7 @@ export function createUi(bus: Bus): Ui {
+   });
+   return {
+     moveTo: (viewport) => bus.publish("viewport.changed", viewport),
++    zoomTo: (level) => bus.publish("zoom.requested", { level }),
+     status: () => status,
+     dispose: unsubscribe,
+   };

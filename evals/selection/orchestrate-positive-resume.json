@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-orchestrate-positive-resume",
+  "prompt": "Where are we on the offline sync work? Pick it back up.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "orchestrate"
+    ],
+    "skip": [
+      "scaffold",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

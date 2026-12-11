@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-verify-negative-fix",
+  "prompt": "The boundary checker is failing on src/ui/toolbar.ts. Fix it.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "orchestrate"
+    ],
+    "skip": [
+      "scaffold",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

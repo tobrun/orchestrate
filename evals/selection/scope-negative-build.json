@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-scope-negative-build",
+  "prompt": "Add touch gesture support to the ui module.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "orchestrate"
+    ],
+    "skip": [
+      "scaffold",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

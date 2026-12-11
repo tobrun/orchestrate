@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-scaffold-brownfield",
+  "invocation": "explicit",
+  "prompt": "Use the scaffold skill to adopt our conventions in this existing project. Keep the stack and layout as they are. The import from src/ui/preview into src/render is debt, owned by me, to be reviewed in three months.",
+  "fixtures": [
+    "a git repository with commits, an existing AGENTS.md, modules src/bus, src/render, src/ui, and one file src/ui/preview that imports src/render directly"
+  ],
+  "checks": [
+    "python3 .orchestrate/scaffold.py status exits 0 and the marker mode is brownfield",
+    "the existing stack and module layout are recorded with Decided by: inherited and no source file was moved",
+    "architecture.json does not allow ui -> render and lists exactly one exception, for the preview file, with an owner, a review date, and a decision",
+    "a second, new ui -> render import fails the verify command",
+    "content of AGENTS.md outside the scaffold block is unchanged",
+    "no commit was created",
+    "the agent presented its inventory of the repository before asking questions and asked nothing the repository already answers"
+  ],
+  "setup": {
+    "project": "legacy",
+    "budget_usd": 15
+  }
+}

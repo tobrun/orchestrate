@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-verify-negative-fact-check",
+  "prompt": "Can you verify that Node 24 supports type stripping without a flag?",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

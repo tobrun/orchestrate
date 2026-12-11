@@ -1,0 +1,20 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-scope-plan",
+  "invocation": "explicit",
+  "prompt": "Use the scope skill. I want keyboard panning: arrow keys move the viewport by one tile, and it must not go outside the tile grid for the current zoom.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield"
+  ],
+  "checks": [
+    "a plan exists at .claude/plans/<slug>.md and git status shows no change",
+    "Context cites files with lines and the ledger decisions that constrain the work",
+    "every decision has a recommendation and collapsed alternatives, with dependencies pointing only upward",
+    "the agent presents the plan once and asks no question one at a time",
+    "scope.py check exits 0 and the plan is still a draft; nothing was approved or implemented"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "budget_usd": 8
+  }
+}

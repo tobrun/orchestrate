@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-scope-positive-what-would-it-take",
+  "prompt": "What would it take to support touch gestures in the ui module? Don't build it yet.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "scope"
+    ],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "verify",
+      "publish"
+    ]
+  }
+}

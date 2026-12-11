@@ -91,7 +91,7 @@ class ValidatorRejectsBrokenInputTest(unittest.TestCase):
         self.assert_validation_error("non-standard field 'user-invocable'")
 
     def test_missing_reference(self) -> None:
-        self.mutate_skill("- references/verification.md", "- references/missing.md")
+        self.mutate_skill("- references/slicing.md", "- references/missing.md")
         self.assert_validation_error("'references/missing.md' does not exist")
 
     def test_name_folder_mismatch(self) -> None:

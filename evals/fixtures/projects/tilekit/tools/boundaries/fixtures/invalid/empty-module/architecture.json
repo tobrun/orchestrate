@@ -1,0 +1,77 @@
+{
+  "schema": "orchestrate-architecture/v1",
+  "default_dependency_policy": "deny",
+  "source_roots": [
+    "src"
+  ],
+  "ignore": [],
+  "modules": {
+    "bus": {
+      "purpose": "Fixture transport.",
+      "paths": [
+        "src/bus"
+      ],
+      "public_entry": "src/bus/index.ts",
+      "may_depend_on": [],
+      "decisions": [
+        "D-0004"
+      ]
+    },
+    "render": {
+      "purpose": "Fixture renderer.",
+      "paths": [
+        "src/render"
+      ],
+      "public_entry": "src/render/index.ts",
+      "may_depend_on": [
+        "bus"
+      ],
+      "decisions": [
+        "D-0003"
+      ]
+    },
+    "ui": {
+      "purpose": "Fixture ui.",
+      "paths": [
+        "src/ui"
+      ],
+      "public_entry": "src/ui/index.ts",
+      "may_depend_on": [
+        "bus"
+      ],
+      "decisions": [
+        "D-0003"
+      ]
+    },
+    "ghost": {
+      "purpose": "Declared but empty.",
+      "paths": [
+        "src/ghost"
+      ],
+      "public_entry": "src/ghost/index.ts",
+      "may_depend_on": [],
+      "decisions": [
+        "D-0003"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "id": "BOUNDARY-001",
+      "from": "ui",
+      "to": "render",
+      "why": "Fixture reason one.",
+      "instead": "Publish a message through src/bus/index.ts and let render subscribe.",
+      "decision": "D-0005"
+    },
+    {
+      "id": "BOUNDARY-002",
+      "from": "render",
+      "to": "ui",
+      "why": "Fixture reason two.",
+      "instead": "Publish a message through src/bus/index.ts and let ui subscribe.",
+      "decision": "D-0005"
+    }
+  ],
+  "exceptions": []
+}

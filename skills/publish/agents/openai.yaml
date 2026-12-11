@@ -1,0 +1,4 @@
+interface:
+  display_name: "Publish"
+  short_description: "Open a pull request with a full description and verifiable evidence"
+  default_prompt: "Use $publish to open a pull request for the verified change, with a full description and visual evidence."

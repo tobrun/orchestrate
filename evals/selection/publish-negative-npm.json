@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-publish-negative-npm",
+  "prompt": "Publish version 1.4.0 of this package to npm.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

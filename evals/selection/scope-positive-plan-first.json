@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-scope-positive-plan-first",
+  "prompt": "Before we touch anything: plan how we'd add offline tile caching. I want to see the approach and the pieces first.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "scope"
+    ],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "verify",
+      "publish"
+    ]
+  }
+}

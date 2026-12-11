@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-scaffold-positive-not-scaffolded",
+  "prompt": "Another skill just told me this project has not been scaffolded. Fix that.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "scaffold"
+    ],
+    "skip": [
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

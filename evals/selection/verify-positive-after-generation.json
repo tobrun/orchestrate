@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-verify-positive-after-generation",
+  "prompt": "I just had the agent implement offline sync on this branch. Before I accept it, check that it actually does what the ticket says and holds up.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "verify"
+    ],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "publish"
+    ]
+  }
+}

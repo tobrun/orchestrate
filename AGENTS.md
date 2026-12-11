@@ -15,7 +15,9 @@ It follows the pattern in [Publishing Agent Skills That Work Across Harnesses](h
 ## Rules
 
 Edit shared workflow content under `skills/`.
-Keep published skill folders self-contained: no parent-directory imports, no paths into a developer's machine, no dependency on another installed skill.
+Keep published skill folders self-contained: no parent-directory imports, no paths into a developer's machine, no dependency on another installed skill's files.
+A skill may invoke a sibling skill from this package by name through the harness, and may read the project state that skill writes under `.orchestrate/`; it never reads a sibling's folder.
+State such a requirement in the skill's `compatibility` field.
 Use only the six standard frontmatter fields in `SKILL.md`; put harness-specific settings in documented sidecars such as `agents/openai.yaml`.
 Quote every `metadata` value so it stays a string.
 Regenerate wrapper files with `uv run scripts/build_wrappers.py` after changing `release.json`.
@@ -32,6 +34,7 @@ uv run scripts/build_wrappers.py --check   # fail on stale wrappers
 uv run scripts/validate.py                 # structural checks (TODOs warn)
 uv run scripts/validate.py --release       # TODOs fail
 uv run python -m unittest discover -s tests
+uv run scripts/run_evals.py run --label <label>   # selection and execution evaluations, see evals/README.md
 ```
 
 ## Local testing

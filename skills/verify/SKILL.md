@@ -1,0 +1,131 @@
+---
+name: verify
+description: >-
+  Verify a code change in a scaffolded project after it has been generated and before it is accepted:
+  run the project's gates as subprocesses, run independent reviewer subagents against the task, the decision ledger,
+  the tests, and the architecture, and produce one verdict (pass, fail, or incomplete) with a machine-readable report.
+  Use when another skill or the user asks to verify, check, validate, or review a change, a diff, a branch,
+  or freshly generated code, or asks whether work is ready to be accepted.
+license: MIT
+compatibility: "Requires Python 3.9 or newer, git, and a project set up by the scaffold skill. Reviewer independence needs a harness that can start subagents."
+metadata:
+  author: "Tobrun Van Nuland"
+  version: "0.1.0"
+---
+
+# Verify
+
+Establish whether a change is what it claims to be, with evidence that can contradict the author.
+The result is a verdict and a report at `.orchestrate/verify/report.json`.
+
+This skill judges; it does not repair.
+It never edits product code, tests, the ledger, the contract, or the plan, and it never commits.
+It writes only inside `.orchestrate/verify/`, which it keeps out of version control.
+Fixing what it finds is the caller's job, followed by a new verification of the new candidate.
+
+Most invocations come from another skill.
+Read references/report-format.md for the contract a caller relies on.
+
+## Inputs
+
+- The project root. Default: the current repository root.
+- The task statement: what the change was meant to achieve, with its acceptance criteria. The caller supplies it. It sets the bar: reviewers block on its criteria, the project's accepted decisions, and regressions, and report everything else as advisory. Without one the spec and tests questions cannot be answered and the verdict cannot be `pass`.
+- The base: the commit the change is measured against. Default: `HEAD` when the working tree has uncommitted changes, otherwise the merge base with the default branch.
+
+Never write the task statement yourself from the diff.
+A specification derived from the implementation can only confirm it.
+If the author's reasoning or self-assessment is available to you, do not pass it to the reviewers.
+
+## Procedure
+
+Resolve bundled resources from this skill's root, located from the path to this SKILL.md.
+Below, `SKILL_ROOT` stands for that path.
+
+### 1. Open the run
+
+```bash
+python3 SKILL_ROOT/scripts/verify.py start --task <file>      # or --task-text "<statement>", and --base <ref> when needed
+```
+
+This confirms the project is scaffolded, pins the candidate by content hash, and writes `.orchestrate/verify/run.json`.
+The output lists the changed files and modules, the gate commands, the required reviewers, and an `attention` list of changes to evidence-producing surfaces, such as a deleted test or a widened contract.
+Review is scaled to risk: a change of at most 80 lines that leaves the ledger, the contract, and the evidence surfaces alone gets one `combined` reviewer for every question; anything larger or riskier gets one reviewer per question.
+Pass `--review full` when the caller asks for the full review regardless of size.
+If it exits 3 with "not scaffolded", stop and tell the caller to run the scaffold skill.
+
+### 2. Run the gates and the reviewers in parallel
+
+Start the gates as a background subprocess:
+
+```bash
+python3 SKILL_ROOT/scripts/verify.py gates
+```
+
+It runs the project's boundary checker, its self-test, and the verify command from the scaffold marker, then two checks that need history: decisions were appended and not rewritten, and a contract change came with a new decision.
+Logs go to `.orchestrate/verify/`.
+
+While the gates run, read references/reviewers.md and start one fresh subagent per required reviewer, all in one batch so they run concurrently, in the background when the harness allows it so the caller stays free to talk to the developer.
+Give each exactly the brief from that reference: the rules, what may block, the result format, and its own section; the `combined` reviewer gets the section for each question in `review_questions`.
+Each reviewer writes its result to `.orchestrate/verify/reviews/<reviewer>.json`.
+
+Add an optional reviewer when the change earns it: `security` when it touches a trust boundary or a hazardous capability named in `docs/discovery.md`, and one per slow technique that `docs/verification.md` lists as adopted outside the verify command and that covers a changed module.
+
+If the harness cannot start subagents, perform each review yourself, one at a time, rereading the inputs from disk for each, and record `"independence": "same-context"`.
+The report will say that independence was reduced.
+
+### 3. Do not touch the candidate
+
+Nothing may modify a tracked or untracked project file while verification runs.
+Reviewers that need to experiment, for example to break the code and see whether a test notices, work in a disposable copy that `python3 SKILL_ROOT/scripts/verify.py scratch --name <reviewer>` makes outside the project.
+Each copy has its own unique path, so concurrent reviewers and concurrent runs cannot collide, and `report` deletes them.
+The report recomputes the candidate hash; if anything changed, the evidence is stale and the verdict is `incomplete`.
+
+### 4. Write the verdict
+
+When the gates and every reviewer have finished:
+
+```bash
+python3 SKILL_ROOT/scripts/verify.py report
+```
+
+| Exit | Verdict | Meaning |
+|---|---|---|
+| 0 | `pass` | Every gate passed, every required review passed, and the candidate did not change. |
+| 1 | `fail` | A gate failed or a reviewer reported a blocking finding with a valid basis. |
+| 3 | `incomplete` | Something required could not run, is missing, or went stale. Not a pass. |
+
+The verdict comes from the tool.
+Never state a verdict the tool did not produce, and never restate `incomplete` as a pass with caveats.
+
+## Verification
+
+Before delivering, confirm:
+
+1. `.orchestrate/verify/report.json` exists and its `candidate` equals the one in `run.json`.
+2. Each required reviewer has a result file that the tool accepted.
+3. For a `fail`, every blocking finding names evidence a reader can check: a file and line, a command and its output, or a decision id.
+
+## Failure and recovery
+
+Every command is safe to repeat; `start` discards the previous run.
+If a gate command hangs, rerun `gates` with `--timeout`; a timeout is reported as blocked.
+If a reviewer subagent dies or returns a malformed result, start that reviewer again; do not write its result for it.
+If a reviewer and a gate disagree, report both; do not reconcile them.
+A flaky gate is a finding in its own right: report it and do not rerun until green.
+
+## Delivery
+
+Return to the caller:
+
+- The verdict and the report path.
+- For `fail`: the failed gates with their log paths, and each blocking finding with its evidence.
+- For `incomplete`: each gap and what would close it.
+- Advisory findings, separately, as suggestions that do not affect the verdict.
+
+Do not fix anything, and do not soften the verdict.
+
+## Resources
+
+- references/reviewers.md: the brief, method, and result format for each reviewer.
+- references/report-format.md: the run record, the report schema, and how a calling skill consumes them.
+- scripts/verify.py: candidate pinning, gate execution, history checks, and the verdict.

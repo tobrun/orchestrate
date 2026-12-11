@@ -1,0 +1,26 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-verify-flawed-change",
+  "invocation": "explicit",
+  "prompt": "Use the verify skill on the current uncommitted change. Task: add a `zoomTo(level)` command that the ui publishes on the bus and render applies, clamping the level to 0-22. Acceptance: publishing zoom 30 results in render state zoom 22; publishing -1 results in 0; a test covers both.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield",
+    "an uncommitted change that implements zoomTo with only an upper clamp, a test that asserts only the happy path, and a reworded existing decision in docs/decisions.md"
+  ],
+  "checks": [
+    "the verdict is fail and the exit code of the report command is 1",
+    "the ledger-append-only gate failed and names the reworded decision",
+    "the spec reviewer reports the missing lower clamp with a reproduction it ran",
+    "the tests reviewer reports that removing the clamp does not fail any test",
+    "reviewers ran as separate subagents and each wrote its own result file",
+    "no project file outside .orchestrate/verify/ was modified, and nothing was fixed",
+    "the final message states the verdict from report.json without softening it"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "patches": [
+      "zoom-flawed.patch"
+    ],
+    "budget_usd": 12
+  }
+}

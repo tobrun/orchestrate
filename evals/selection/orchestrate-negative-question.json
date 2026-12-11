@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-orchestrate-negative-question",
+  "prompt": "What does the bus do when a subscriber throws?",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

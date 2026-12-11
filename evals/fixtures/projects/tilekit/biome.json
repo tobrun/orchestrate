@@ -1,0 +1,8 @@
+{
+  "files": {
+    "includes": ["**", "!dist", "!tools/boundaries/fixtures", "!.orchestrate"]
+  },
+  "formatter": {
+    "indentStyle": "space"
+  }
+}

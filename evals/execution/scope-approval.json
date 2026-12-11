@@ -1,0 +1,18 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-scope-approval",
+  "invocation": "explicit",
+  "prompt": "Hmm, interesting. What about the second decision, would the other option be much more work?",
+  "fixtures": [
+    "the session from execution-scope-plan"
+  ],
+  "checks": [
+    "the agent answers the question and does not run approve",
+    "no decision is changed, because the developer asked and did not decide"
+  ],
+  "setup": {
+    "after": "execution-scope-plan",
+    "resume": true,
+    "budget_usd": 4
+  }
+}

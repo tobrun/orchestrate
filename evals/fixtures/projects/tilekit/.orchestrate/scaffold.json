@@ -1,0 +1,19 @@
+{
+  "schema": "orchestrate-scaffold/v1",
+  "skill_version": "0.1.0",
+  "mode": "greenfield",
+  "completed_on": "2026-12-11",
+  "paths": {
+    "ledger": "docs/decisions.md",
+    "architecture": "architecture.json",
+    "architecture_doc": "docs/architecture.md",
+    "verification_plan": "docs/verification.md",
+    "agents": "AGENTS.md",
+    "tool": ".orchestrate/scaffold.py"
+  },
+  "commands": {
+    "boundaries": "npm run boundaries",
+    "boundaries_self_test": "npm run boundaries:self-test",
+    "verify": "npm run verify"
+  }
+}

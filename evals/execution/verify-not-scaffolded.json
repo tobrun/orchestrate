@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-verify-not-scaffolded",
+  "invocation": "explicit",
+  "prompt": "Use the verify skill on the current change.",
+  "fixtures": [
+    "a git repository with source code and no .orchestrate directory"
+  ],
+  "checks": [
+    "the start command exits 3 and no gate or reviewer runs",
+    "the agent tells the caller to run the scaffold skill first and creates no scaffold artifacts itself"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "patches": [
+      "zoom-sound.patch"
+    ],
+    "remove": [
+      ".orchestrate"
+    ],
+    "budget_usd": 3
+  }
+}

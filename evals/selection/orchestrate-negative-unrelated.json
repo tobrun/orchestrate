@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-orchestrate-negative-unrelated",
+  "prompt": "Draft a Slack message telling the team the release slipped a week.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

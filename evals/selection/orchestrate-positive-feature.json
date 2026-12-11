@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-orchestrate-positive-feature",
+  "prompt": "Crews need to be able to pan the map with the keyboard arrows. Build it.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "orchestrate"
+    ],
+    "skip": [
+      "scaffold",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

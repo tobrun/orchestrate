@@ -10,9 +10,9 @@
       "name": "orchestrate",
       "display_name": "Orchestrate",
       "version": "0.1.0",
-      "description": "Modern day agentic orchestration",
+      "description": "Agentic orchestration: scaffold a project, then research, plan, implement, verify, and publish work as small pull requests",
       "category": "Productivity",
-      "skills": ["orchestrate"]
+      "skills": ["scaffold", "orchestrate", "scope", "verify", "publish"]
     }
   ]
 }

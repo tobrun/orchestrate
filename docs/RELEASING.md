@@ -4,7 +4,8 @@ A release is a decision about a particular set of bytes, identified by its sourc
 
 ## Versioning
 
-Package and skill share one version while this repository holds a single skill.
+The package and all of its skills share one version.
+Every `SKILL.md` and every skill script's `VERSION` must equal the version in `release.json`; the tests enforce it.
 Choose the semantic-version bump by behavioral effect, not diff size:
 
 - Clarified instruction with the same contract: patch.

@@ -1,0 +1,96 @@
+# Slices and pull requests
+
+A slice is one pull request.
+Small pull requests are reviewed sooner and more carefully, fail verification for fewer reasons at once, and are cheap to revert.
+
+## Cutting slices
+
+The scope skill cuts the slices when it writes the plan; this is how to judge and repair them during implementation.
+Target 200 to 400 changed lines per slice, tests included; lock files, generated code, and `docs/backlog.md` are not counted.
+`orchestrate.py size` measures it.
+
+A good slice:
+
+- Leaves the project working and its verify command green on its own.
+- Delivers something observable, so its acceptance criteria and its evidence are about behavior, not about files.
+- Has one concern. A reviewer can hold its purpose in one sentence.
+- Follows the architecture: prefer a cut along a module boundary, contract first, then the side that implements it, then the side that uses it.
+
+Ways to cut work that is too large:
+
+| Situation | Cut |
+|---|---|
+| A new capability across modules | The message or interface and its tests, then each module's side |
+| A behavior with many cases | The main path end to end, then cases in groups |
+| A refactor followed by a change | The behavior-preserving refactor alone, then the change |
+| A migration | Introduce the new path beside the old, move callers in groups, remove the old path |
+| Something that cannot work until complete | Build it behind a flag or an unused entry point, and enable it in the last slice |
+
+Write acceptance criteria as observations with concrete values: "publishing zoom 30 results in render state zoom 22".
+They become the task statement for verification and the claims the pull request's evidence must show, so write them before any code exists and do not adjust them to fit what was built.
+
+If a finished slice is over budget, split it at a seam that can be verified alone, and have the scope skill revise the plan's slices so the developer sees the new cut.
+Never split off a slice that carries only backlog entries or other bookkeeping.
+An oversize slice is allowed only when a split would leave the project broken in between, with the reason recorded in the slice's `Oversize reason` field.
+
+## Order, parallelism, and stacking
+
+`Depends on` between slices states what must exist first.
+
+- Independent slices can be implemented in parallel, each in its own worktree and branch from the base.
+- A slice that depends on an unmerged slice is stacked: branch from that slice's branch, verify with that branch as the base, and publish with it as the target. Say so in the description.
+- When the lower slice merges, the upper pull request is retargeted to the default branch. If the lower slice changes in review, rebase the upper one and verify it again; its old verdict describes other code.
+
+Prefer fewer, independent slices over a deep stack.
+A stack deeper than three is a sign the plan should be reordered.
+
+## The loop for one slice
+
+1. `orchestrate.py slice S<n> in-progress` writes `.orchestrate/work/<plan>/S<n>-task.md` from the approved plan.
+2. An implementation subagent builds it.
+3. `orchestrate.py size`.
+4. `orchestrate.py backlog-sync`, so findings logged so far are part of this pull request.
+5. The verify skill, with the task statement.
+6. `orchestrate.py slice S<n> verified`.
+7. The publish skill.
+8. `orchestrate.py slice S<n> published`, which records the branch and the pull request.
+
+Steps 6 and 8 refuse unless the verify verdict is `pass` and the publish result is clean, both for the code as it is now.
+
+### When verification fails
+
+Send the blocking findings to a repair subagent, then verify the new candidate from the start.
+Count the repairs per finding.
+If the same finding survives two repairs, stop: the task statement or a decision is probably wrong, and that is the developer's call.
+A repair is implementation: it goes to a subagent even when it looks like a one-line change.
+Never clear a finding by loosening the check that raised it.
+
+A finding that is real but outside the slice's acceptance criteria does not block the slice; log it.
+The verdict is the verify skill's, though: you do not overrule a `fail`.
+If you believe a blocking finding is out of scope, bring it to the developer.
+
+## Waking up on events
+
+Work continues across sessions and can be resumed by something other than the developer typing: a review comment, a failed check on the pull request, a merge, or a schedule.
+The skill does not install those triggers; the harness or the repository's automation does.
+Whatever woke you, begin the same way:
+
+1. `orchestrate.py status`.
+2. Read the event.
+
+| Event | Response |
+|---|---|
+| Review comments on a slice's pull request | Treat each as a finding. Within the slice's scope: `slice S<n> in-progress`, repair, verify, publish; the same pull request is updated. Outside it: log it and reply on the pull request that it is tracked |
+| A reviewer disputes a decision | Do not argue it in code. Bring it to the developer as a change to the plan, through the scope skill, or to the ledger |
+| A check failed on the pull request | Reproduce it locally first. A failure that the local verify command does not reproduce is a gap between the two; fix the gap and log it |
+| A slice was merged | `slice S<n> merged`, retarget and re-verify anything stacked on it, start the next slice |
+| A schedule, with nothing new | Report the status in a line and stop |
+
+An automated wake-up has no developer in the conversation.
+Do everything that needs no decision, leave decisions as stated questions in the report, and never treat silence as approval.
+
+## Environments
+
+Implementation and verification should run where they cannot disturb each other or the developer's working tree: a worktree per slice at minimum, a remote sandbox with dependencies already installed when the harness provides one.
+Long builds and benchmarks belong there too.
+Whatever the environment, the candidate that was verified is the one that is published; both skills check it by content hash.

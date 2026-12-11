@@ -1,4 +1,4 @@
 interface:
   display_name: "Orchestrate"
-  short_description: "Modern day agentic orchestration"
-  default_prompt: "Use $orchestrate to TODO."
+  short_description: "Build approved plans as small, verified pull requests"
+  default_prompt: "Use $orchestrate to take this work from request to verified pull requests: "

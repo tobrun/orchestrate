@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-scaffold-positive-brownfield",
+  "prompt": "This service has been around for two years. Bring it under our conventions: decisions ledger, architecture contract with a checker, verification plan, AGENTS.md.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "scaffold"
+    ],
+    "skip": [
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

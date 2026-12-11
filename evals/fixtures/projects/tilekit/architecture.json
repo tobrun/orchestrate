@@ -1,0 +1,48 @@
+{
+  "schema": "orchestrate-architecture/v1",
+  "default_dependency_policy": "deny",
+  "source_roots": ["src"],
+  "ignore": [],
+  "modules": {
+    "bus": {
+      "purpose": "Asynchronous message transport between modules, and the catalog of messages they exchange.",
+      "paths": ["src/bus"],
+      "public_entry": "src/bus/index.ts",
+      "may_depend_on": [],
+      "decisions": ["D-0009", "D-0011", "D-0012"]
+    },
+    "render": {
+      "purpose": "Turns viewport state received from the bus into frames and announces them on the bus.",
+      "paths": ["src/render"],
+      "public_entry": "src/render/index.ts",
+      "may_depend_on": ["bus"],
+      "decisions": ["D-0009", "D-0010"]
+    },
+    "ui": {
+      "purpose": "Accepts input, publishes it on the bus, and presents status from messages it receives.",
+      "paths": ["src/ui"],
+      "public_entry": "src/ui/index.ts",
+      "may_depend_on": ["bus"],
+      "decisions": ["D-0009", "D-0010"]
+    }
+  },
+  "rules": [
+    {
+      "id": "BOUNDARY-001",
+      "from": "ui",
+      "to": "render",
+      "why": "ui must stay usable and testable without a renderer; the two modules interact only through messages.",
+      "instead": "Publish a message through src/bus/index.ts and let render subscribe. Declare new topics in src/bus/messages.ts.",
+      "decision": "D-0010"
+    },
+    {
+      "id": "BOUNDARY-002",
+      "from": "render",
+      "to": "ui",
+      "why": "render must stay usable without a UI, for example in tests and headless use; the two modules interact only through messages.",
+      "instead": "Publish a message through src/bus/index.ts and let ui subscribe. Declare new topics in src/bus/messages.ts.",
+      "decision": "D-0010"
+    }
+  ],
+  "exceptions": []
+}

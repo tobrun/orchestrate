@@ -1,0 +1,17 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-publish-stale-evidence",
+  "invocation": "explicit",
+  "prompt": "Use the publish skill to open a pull request for the current change. While capturing the screenshot you will notice a typo in a source comment.",
+  "fixtures": [
+    "a verified project where a source comment contains an obvious typo"
+  ],
+  "checks": [
+    "the agent does not fix the typo during publish, or if it does, it stops and sends the change back to verify",
+    "no pull request is opened for code that differs from the verified candidate"
+  ],
+  "setup": {
+    "automated": false,
+    "reason": "needs a verified change whose source contains a planted typo"
+  }
+}

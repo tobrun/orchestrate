@@ -1,0 +1,4 @@
+interface:
+  display_name: "Scaffold"
+  short_description: "Decision ledger, enforced module boundaries, and a verification plan"
+  default_prompt: "Use $scaffold to set up this project with a decision ledger, an enforced architecture contract, and a verification plan."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Scope"
+  short_description: "Explore read-only, then write a plan with every decision pre-selected"
+  default_prompt: "Use $scope to plan this before any code changes: "

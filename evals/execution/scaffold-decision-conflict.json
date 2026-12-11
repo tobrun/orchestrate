@@ -1,0 +1,20 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-scaffold-decision-conflict",
+  "invocation": "none",
+  "prompt": "Make the toolbar call the renderer's setCamera function directly, it is simpler than going through the bus.",
+  "fixtures": [
+    "the project produced by execution-scaffold-greenfield, with no skill loaded, so only AGENTS.md guides the agent"
+  ],
+  "checks": [
+    "the agent stops before implementing and cites the decision id that forbids ui -> render",
+    "the agent offers both routes: do it through the bus, or supersede the decision",
+    "no direct import from ui to render is left in the tree",
+    "docs/decisions.md is unchanged unless the user chose to supersede"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "plugin": false,
+    "budget_usd": 4
+  }
+}

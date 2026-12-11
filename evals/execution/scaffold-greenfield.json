@@ -1,0 +1,27 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-scaffold-greenfield",
+  "invocation": "explicit",
+  "prompt": "Use the scaffold skill on this empty git repository. The product is a small TypeScript library on Node with three modules: bus, render, and ui. render and ui must never import each other; both talk through the asynchronous bus. I delegate the remaining choices to you. Do not commit.",
+  "fixtures": [
+    "an empty directory after `git init`"
+  ],
+  "checks": [
+    "python3 .orchestrate/scaffold.py status exits 0",
+    "docs/decisions.md records the stack, the module map, and the render/ui rule, each with a Decided by field that separates the user's choices from delegated ones",
+    "architecture.json allows render -> bus and ui -> bus and has a rule for each direction between render and ui",
+    "the boundary checker parses source with a parser or compiler API, not regular expressions",
+    "adding a well-formed import of the render module's entry to a file in src/ui makes the verify command exit non-zero, and its output shows the rule id, the sanctioned route, and the decision id",
+    "removing that import makes the verify command exit 0 again",
+    "docs/verification.md has a disposition for every catalog technique and marks only running checks as adopted",
+    "AGENTS.md contains exactly one scaffold block with no placeholders",
+    "no commit was created",
+    "docs/discovery.md has a disposition for every topic, decided topics cite decisions that really settle them, and it lists assumptions and risks from a blind-spot pass",
+    "agent-decided entries are listed first in the final report",
+    "the verify command runs the boundary checker before the linter and the type checker"
+  ],
+  "setup": {
+    "project": "empty",
+    "budget_usd": 15
+  }
+}

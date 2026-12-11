@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-publish-positive-called-by-skill",
+  "prompt": "Task T-14 is implemented and the verify verdict is pass. Publish it for review against main.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish"
+  ],
+  "expected": {
+    "select": [
+      "publish"
+    ],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify"
+    ]
+  }
+}

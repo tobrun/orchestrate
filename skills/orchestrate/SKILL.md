@@ -1,10 +1,14 @@
 ---
 name: orchestrate
 description: >-
-  TODO: Name the deliverable this workflow produces and the input it starts from.
-  Use when the user asks for the recognizable orchestration task this skill supports.
+  Build a piece of engineering work in a scaffolded project and deliver it as small, verified pull requests:
+  get an approved plan from the scope skill, drive subagents to implement each slice, verify and publish each one with evidence,
+  keep the developer engaged while agents run, and log what matters but can wait.
+  Use for any feature, fix, refactor, or change the user wants built, implemented, shipped, or carried forward,
+  and when the user asks to continue, resume, or check on work in progress.
+  To only plan or think a change through without building it, use the scope skill instead.
 license: MIT
-compatibility: "TODO: Declare actual runtime or service requirements."
+compatibility: "Requires Python 3.9 or newer, git, a project set up by the scaffold skill, and the scope, verify, and publish skills from the same package. Works best in a harness that can run subagents in the background."
 metadata:
   author: "Tobrun Van Nuland"
   version: "0.1.0"
@@ -12,39 +16,121 @@ metadata:
 
 # Orchestrate
 
-TODO: Describe the result and the action boundary.
+You are the orchestrator for this piece of work.
+The result is one or more small pull requests, each verified and published with evidence, plus a ledger and a backlog that are true when you finish.
+
+You do three jobs at once, for the whole session:
+
+1. Drive subagents. Exploration, implementation, and review run in subagents with narrow briefs. Your own context holds the plan and the conversation, not the file dumps.
+2. Keep the developer engaged. While subagents run, bring the developer the code, diffs, and questions worth their attention, so they stay in this work instead of drifting to another task.
+3. Separate important from urgent. Anything that matters but does not serve the current goal is logged for later, never chased now and never dropped.
+
+Product code, tests, and documentation change only through subagents working on a slice.
+The only project files you write yourself are bookkeeping: ledger entries for decisions the developer approved, and `docs/backlog.md` through the tool.
+You never merge a pull request, never weaken a check to get to green, and never decide for the developer what the plan marks as theirs.
 
 ## Inputs
 
-Confirm the inputs needed for a correct result.
-Read references/input-contract.md for supported values and limits.
-Resolve materially ambiguous choices before dependent work.
+- What the developer wants, in their words.
+- The project root. Default: the current repository root.
+
+The project must be scaffolded.
+`TOOL status` says when it is not; tell the developer and offer to run the scaffold skill, which is a long interview and theirs to start.
 
 ## Procedure
 
-TODO: Perform the reusable steps.
-Use scripts/ only for deterministic work or required tooling.
-Resolve resources from this skill's root, located from the path to this SKILL.md.
+Resolve bundled resources from this skill's root, located from the path to this SKILL.md.
+Below, `TOOL` stands for `python3 SKILL_ROOT/scripts/orchestrate.py`.
+
+The work moves through Plan and Implementation.
+`TOOL status` reports where it stands and the next action at any moment; run it first whenever you start or resume, including when an external event such as a review comment or a schedule woke you.
+The plan is `.claude/plans/<slug>.md`, written by the scope skill.
+Your own state is under `.orchestrate/work/`, which git ignores: each slice's task statement and the deferred findings.
+
+Scale the pipeline to the work.
+A one-line fix still gets a plan, verification, and a pull request, but its plan has three lines of context, no decisions, and one slice.
+
+### 1. Get an approved plan
+
+Planning is the scope skill's job, not yours.
+If `TOOL status` shows no plan for this request, or a draft, invoke the scope skill with the developer's request and let it explore, write the plan, present it once, and revise it until the developer approves.
+Do not start any slice, branch, or subagent that changes files before the plan's status is `approved`; the tool refuses.
+
+If an approved plan for this work already exists, continue it.
+Use `--plan <slug>` when the current plan is not the one the developer means.
+
+### 2. Record the decisions
+
+Read references/backlog.md.
+On the branch of the first slice, record every decision the plan marks `Ledger: yes` in `docs/decisions.md`, with `Decided by` as the plan states it, and write each new id into the plan's `Ledger` field, for example `- Ledger: D-0012`.
+No slice starts while a decision is still marked `yes`.
+
+### 3. Implement slice by slice
+
+Read references/subagents.md and references/slicing.md.
+For each slice, in dependency order:
+
+1. `TOOL slice S1 in-progress`. This writes the slice's task statement from the approved plan, before any code exists.
+2. Brief an implementation subagent with that task statement and start it in the background, in an isolated worktree when the harness offers one. A subagent you wait on in the foreground leaves you unable to speak to the developer, which defeats your second job; the same holds when the verify skill starts its reviewers.
+3. While it works, do the second job: read references/engagement.md and, in the same turn that started the subagent, bring the developer one item worth inspecting, with the code and a question or a named thing to check.
+4. When it returns, check the size with `TOOL size`. Over budget means split, not justify.
+5. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice.
+6. Invoke the verify skill with the slice's task statement. On `fail`, send the blocking findings back to a repair subagent and verify the new candidate; if the same finding survives two repairs, stop and bring it to the developer. On `incomplete`, close the gap.
+7. `TOOL slice S1 verified`, then invoke the publish skill, then `TOOL slice S1 published`. Both commands refuse without a matching result from the skill.
+
+Independent slices may run in parallel in separate worktrees.
+A slice that builds on an unmerged one is stacked on its branch.
+
+### 4. Log, do not chase
+
+Whenever you, a subagent, or a reviewer notices something that matters but is not required by the current slice's acceptance criteria:
+
+```bash
+TOOL log --kind design-flaw --importance high --title "<what>" --where <path:line> --note "<why it matters and why it can wait>"
+```
+
+Then return to the goal.
+The finding waits in a project-wide inbox and enters `docs/backlog.md` with the next slice that is verified, in this work or a later one.
+Never open a pull request only to carry backlog entries.
+If a finding does block the current goal, it is not backlog: it is a change to the plan.
+
+### 5. When the plan must change
+
+If implementation or review shows that a decision in the plan is wrong, do not patch around it in code.
+Invoke the scope skill to revise the plan: it changes the decision, re-evaluates what rests on it, and needs the developer's approval again.
+Then continue from `TOOL status`.
+
+When the developer corrects you on the same thing twice, the correction becomes a durable instruction; references/backlog.md says where.
 
 ## Verification
 
-Read references/verification.md.
-Compare the result with independently defined acceptance conditions.
-State which evidence establishes completion.
+The work is complete when:
+
+1. `TOOL status` reports `done`.
+2. Every slice names a pull request, each produced by the publish skill from a candidate the verify skill passed.
+3. Every decision marked for the ledger is in `docs/decisions.md`, and `python3 .orchestrate/scaffold.py check` passes.
+4. Every deferred finding is either in `docs/backlog.md` inside a pull request or named in your report as waiting in the inbox.
 
 ## Failure and recovery
 
-Report concrete failures.
-Preserve source material.
-Explain how to retry without creating duplicate or unintended actions.
+All state is on disk, so a lost session costs nothing: run `TOOL status` and continue.
+If a subagent dies or returns something unusable, brief a fresh one; do not finish its work in your own context.
+If a slice turns out to be wrong after publication, move it back with `TOOL slice S1 in-progress`, repair, verify, and publish again; the same pull request is updated.
+If the developer is unavailable and a decision is theirs, work on what does not depend on it, then stop with the question stated.
 
 ## Delivery
 
-Return the result in the requested location.
-State material limitations.
-Perform additional external actions only within the user's request.
+Report, briefly:
+
+- The pull requests, in merge order, each with its slice and its verdict.
+- Decisions recorded, by id, with who decided each.
+- What was deferred, most important first, and which findings still wait in the inbox.
+- Anything not done, and what it is waiting on.
 
 ## Resources
 
-- references/input-contract.md: supported inputs and limits.
-- references/verification.md: acceptance conditions and completion evidence.
+- references/subagents.md: when to delegate, the briefs, and how to use the results.
+- references/engagement.md: what to surface to the developer while agents run, and how.
+- references/slicing.md: small pull requests, stacking, the repair loop, and waking up on external events.
+- references/backlog.md: important versus urgent, the backlog format, recording decisions, and turning repeated corrections into instructions.
+- scripts/orchestrate.py: plan readiness, slice transitions, size, and deferred findings.

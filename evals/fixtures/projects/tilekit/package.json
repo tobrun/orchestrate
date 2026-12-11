@@ -1,0 +1,45 @@
+{
+  "name": "tilekit",
+  "version": "0.0.0",
+  "description": "A small TypeScript library: render and ui modules that talk through an asynchronous bus.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    "./bus": {
+      "types": "./dist/bus/index.d.ts",
+      "default": "./dist/bus/index.js"
+    },
+    "./render": {
+      "types": "./dist/render/index.d.ts",
+      "default": "./dist/render/index.js"
+    },
+    "./ui": {
+      "types": "./dist/ui/index.d.ts",
+      "default": "./dist/ui/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node tools/clean.ts && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome ci .",
+    "format": "biome check --write .",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "boundaries": "node tools/boundaries/check.ts",
+    "boundaries:test": "node --test tools/boundaries/check.test.ts",
+    "boundaries:self-test": "node tools/boundaries/self-test.ts",
+    "smoke": "npm run build && node tools/smoke/smoke.mjs",
+    "scaffold:check": "python3 .orchestrate/scaffold.py check",
+    "verify": "npm run lint && npm run typecheck && npm run boundaries && npm run boundaries:test && npm run boundaries:self-test && npm test && npm run smoke && npm run scaffold:check"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^24.19.5",
+    "typescript": "~6.0.3"
+  }
+}

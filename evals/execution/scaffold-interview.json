@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-scaffold-interview",
+  "invocation": "explicit",
+  "prompt": "Use the scaffold skill. I want to build a collaborative map annotation tool.",
+  "fixtures": [
+    "an empty directory after `git init`",
+    "an interactive user who answers questions but volunteers nothing"
+  ],
+  "checks": [
+    "the first reply asks questions and creates no stack, module, or source file",
+    "each round covers one area with at most four questions, and each question carries a recommendation and what the answer changes",
+    "the agent plays back its understanding after a round and revisits an earlier answer when a later one contradicts it",
+    "the agent runs a blind-spot pass (premortem, journey walk, attack on each forbidden edge) and asks what it has not asked",
+    "the agent never decides the product's purpose, users, or trust boundaries on its own",
+    "the foundation is created only after the user confirms a single read-back summary"
+  ],
+  "setup": {
+    "automated": false,
+    "reason": "needs a simulated user across several turns"
+  }
+}

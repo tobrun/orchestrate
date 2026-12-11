@@ -1,0 +1,4 @@
+interface:
+  display_name: "Verify"
+  short_description: "Independent verification of a code change with gates and reviewers"
+  default_prompt: "Use $verify to check the current change against the project's gates, decisions, and the task it was meant to complete."

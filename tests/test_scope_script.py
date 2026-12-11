@@ -1,0 +1,250 @@
+"""Deterministic checks for skills/scope/scripts/scope.py."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_scaffold_script import ROOT
+from test_verify_script import VerifyCase
+
+SKILL = ROOT / "skills" / "scope"
+SCRIPT = SKILL / "scripts" / "scope.py"
+
+sys.path.insert(0, str(SCRIPT.parent))
+import scope
+
+
+def decision(number: int, depends: str = "none", status: str = "proposed", ledger: str = "no", body: str | None = None) -> str:
+    body = body if body is not None else "**Recommendation:** Do it.\n\n<details><summary>Alternatives considered</summary>\n\n- Other: lost.\n\n</details>"
+    return f"### P{number}: Decision {number}\n\n- Status: {status}\n- Depends on: {depends}\n- Decided by: agent\n- Ledger: {ledger}\n\n{body}\n\n"
+
+
+def slice_(number: int, depends: str = "none", decisions: str = "P1", size: str = "~120", status: str = "planned", body: str = "Acceptance:\n\n- The toolbar constant equals 1.") -> str:
+    return f"### S{number}: Slice {number}\n\n- Status: {status}\n- Depends on: {depends}\n- Decisions: {decisions}\n- Size: {size}\n\n{body}\n\n"
+
+
+def plan(decisions: str | None = None, slices: str | None = None, status: str = "draft") -> str:
+    decisions = decisions if decisions is not None else decision(1) + decision(2, "P1") + decision(3, "P2") + decision(4, "P1")
+    if slices is None:
+        slices = slice_(1, decisions="P1, P4") + slice_(2, "S1", "P3") if "### P4" in decisions else slice_(1)
+    return (f"# Plan: Toolbar\n\n- Status: {status}\n- Created: 2026-12-11\n- Approved: no\n\n## Goal\n\nA toolbar.\n\n## Context\n\nRequest: a toolbar.\n\n"
+            f"## Decisions\n\n{decisions}## Slices\n\n{slices}## Out of scope\n\nNothing.\n")
+
+
+class ScopeCase(VerifyCase):
+    slug = "toolbar-constant"
+
+    def scope(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(SCRIPT), *args, "--root", str(self.project)], capture_output=True, text=True)
+
+    def good(self, *args: str) -> str:
+        result = self.scope(*args)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def bad(self, needle: str, *args: str, code: int = 1) -> None:
+        result = self.scope(*args)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        self.assertIn(needle, result.stderr)
+
+    def open_plan(self, text: str | None = None) -> Path:
+        self.good("start", "Toolbar constant")
+        self.plan_file = self.project / ".claude" / "plans" / f"{self.slug}.md"
+        if text is not None:
+            self.plan_file.write_text(text)
+        return self.plan_file
+
+    def statuses(self) -> dict[str, str]:
+        return {i: item["fields"]["status"] for i, item in scope.Plan(self.plan_file).items.items()}
+
+
+class StartTest(ScopeCase):
+    def test_plan_lives_under_dot_claude_and_is_invisible_to_git(self) -> None:
+        out = self.good("start", "Toolbar constant")
+        self.assertIn("plan: .claude/plans/toolbar-constant.md", out)
+        text = (self.project / ".claude" / "plans" / "toolbar-constant.md").read_text()
+        self.assertIn("# Plan: Toolbar constant", text)
+        self.assertRegex(text, r"- Created: \d{4}-\d{2}-\d{2}")
+        self.assertEqual(self.git("status", "--porcelain").strip(), "")
+        self.assertIn("replace every {{ }} placeholder", out)
+        self.bad("already exists", "start", "Toolbar constant", code=3)
+
+    def test_list_and_status_walk_the_steps(self) -> None:
+        self.assertIn("no plans", self.good("list"))
+        self.bad("no plan is open", "status", code=3)
+        self.open_plan(plan(decision(1, status="needs-input", body="**Question:** Which?")))
+        self.assertIn("the developer must answer P1", self.good("status"))
+        self.plan_file.write_text(plan())
+        self.assertIn("wait for the developer's approval", self.good("status"))
+        self.good("approve")
+        self.assertIn("hand the plan to the orchestrate skill", self.good("status"))
+        self.assertIn("* toolbar-constant  [approved]  0/2 slice(s) published", self.good("list"))
+
+    def test_works_without_scaffold_but_not_with_ledger_decisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a, "--root", tmp], capture_output=True, text=True)
+            self.assertEqual(run("start", "Small fix").returncode, 0)
+            path = Path(tmp) / ".claude" / "plans" / "small-fix.md"
+            path.write_text(plan(decisions="", slices=slice_(1, decisions="none")))
+            self.assertEqual(run("approve").returncode, 0, run("check").stderr)
+            path.write_text(plan(decision(1, ledger="yes")))
+            self.assertIn("this project has no docs/decisions.md", run("check").stderr)
+
+
+class CheckTest(ScopeCase):
+    def check(self, text: str, needle: str) -> None:
+        self.plan_file.write_text(text)
+        self.bad(needle, "check")
+
+    def test_rules(self) -> None:
+        self.open_plan(plan())
+        self.assertIn("ok: 4 decision(s), 2 slice(s); no project file changed", self.good("check"))
+        self.check((SKILL / "assets" / "plan.md").read_text(), "template placeholders")
+        self.check(plan().replace("## Context", "## Background"), "section '## Context' is missing")
+        self.check(plan().replace("- Approved: no\n", ""), "the header is missing '- Approved:'")
+        self.check(plan(decision(1) + decision(3, "P1")), "found P3 where P2 belongs")
+        self.check(plan(decision(1, "P2") + decision(2)), "dependencies point upward only")
+        self.check(plan(decision(1, body="Maybe A or B.")), "P1 has no 'Recommendation'")
+        self.check(plan(decision(1, body="**Recommendation:** Do it.")), "no collapsed 'Alternatives considered'")
+        self.check(plan(decision(1, status="needs-input", body="Hmm.")), "needs input but states no 'Question'")
+        self.check(plan(decision(1, ledger="yes (D-0004)")), "such as 'D-0012'; got 'yes (D-0004)'")
+        self.check(plan(decision(1, ledger="D-0099")), "D-0099, which is not in docs/decisions.md")
+        self.check(plan(decision(1, status="invalidated") + decision(2, "P1")), "P2 rests on P1, which is invalidated")
+        self.check(plan(slices=""), "the plan has no slices")
+        self.check(plan(slices=slice_(1, size="~900")), "estimated at 900 lines; split it")
+        self.check(plan(slices=slice_(1, body="It works.")), "S1 has no 'Acceptance' criteria")
+        self.check(plan(slices=slice_(1, decisions="P9")), "S1 cites P9")
+        self.check(plan(status="approved"), "the plan is approved but P1, P2, P3, P4 is not accepted")
+
+    def test_zero_decisions_and_justified_oversize_are_valid(self) -> None:
+        self.open_plan(plan(decisions="", slices=slice_(1, decisions="none")))
+        self.assertIn("ok: 0 decision(s), 1 slice(s)", self.good("check"))
+        self.plan_file.write_text(plan(slices=slice_(1, size="~900").replace("- Size: ~900", "- Size: ~900\n- Oversize reason: schema and migration cannot ship apart")))
+        self.good("check")
+
+    def test_filled_template_is_valid(self) -> None:
+        self.open_plan()
+        text = self.plan_file.read_text()
+        text = re.sub(r"- Ledger: \{\{.*?\}\}", "- Ledger: no", text)
+        text = re.sub(r"- Size: ~\{\{.*?\}\}", "- Size: ~100", text)
+        text = re.sub(r"- Decisions: \{\{.*?\}\}", "- Decisions: P1", text)
+        self.plan_file.write_text(re.sub(r"\{\{.*?\}\}", "text", text))
+        self.good("check")
+
+
+class ReadOnlyTest(ScopeCase):
+    def test_changing_a_project_file_blocks_approval(self) -> None:
+        self.open_plan(plan())
+        (self.project / "src" / "ui" / "toolbar.ts").write_text("export const toolbar = 1;\n")
+        self.bad("project files changed while scoping (src/ui/toolbar.ts); scoping is read-only", "check")
+        self.bad("scoping is read-only", "approve")
+        self.assertEqual(scope.Plan(self.plan_file).fields["status"], "draft")
+        # The developer made the change: accept the new baseline.
+        self.good("rebaseline")
+        self.good("approve")
+
+    def test_modifying_and_deleting_tracked_files_is_detected(self) -> None:
+        self.open_plan(plan())
+        (self.project / "docs" / "architecture.md").write_text("# Changed\n")
+        (self.project / "src" / "bus" / "index.ts").unlink()
+        result = self.scope("check")
+        self.assertIn("docs/architecture.md", result.stderr)
+        self.assertIn("src/bus/index.ts", result.stderr)
+
+
+class CascadeAndApprovalTest(ScopeCase):
+    def test_approve_accepts_defaults_and_stamps_the_plan(self) -> None:
+        self.open_plan(plan(decision(1, ledger="yes") + decision(2, "P1")))
+        out = self.good("approve")
+        self.assertIn("to be recorded in docs/decisions.md by the orchestrate skill before the first slice starts: P1", out)
+        fields = scope.Plan(self.plan_file).fields
+        self.assertEqual(fields["status"], "approved")
+        self.assertRegex(fields["approved"], r"\d{4}-\d{2}-\d{2}")
+        self.assertEqual({v for k, v in self.statuses().items() if k.startswith("P")}, {"accepted"})
+        self.good("check")
+
+    def test_sidecar_is_not_a_file_a_linter_would_pick_up(self) -> None:
+        self.open_plan(plan())
+        names = sorted(p.name for p in self.plan_file.parent.iterdir())
+        self.assertEqual(names, [".current", ".gitignore", "toolbar-constant.baseline", "toolbar-constant.md"])
+
+    def test_read_only_rule_ends_at_approval(self) -> None:
+        self.open_plan(plan())
+        self.good("approve")
+        (self.project / "src" / "ui" / "toolbar.ts").write_text("export const toolbar = 1;\n")  # a slice was built
+        self.assertIn("approved, implementation may change files", self.good("check"))
+        self.assertIn("approved: hand the plan to the orchestrate skill", self.good("status"))
+        self.assertIn("already approved", self.good("approve"))
+
+    def test_approve_refuses_open_questions(self) -> None:
+        self.open_plan(plan(decision(1, status="needs-input", body="**Question:** Which?")))
+        self.bad("P1 must be settled", "approve")
+
+    def test_change_invalidates_only_what_rests_on_it_and_reopens_the_plan(self) -> None:
+        self.open_plan(plan())
+        self.good("approve")
+        out = self.good("invalidate", "P2")
+        statuses = self.statuses()
+        self.assertEqual([statuses[p] for p in ("P1", "P2", "P3", "P4")], ["accepted", "accepted", "invalidated", "accepted"])
+        self.assertIn("Decisions above it are untouched", out)
+        self.assertIn("S2: Slice 2", out)
+        self.assertNotIn("S1: Slice 1", out)
+        self.assertIn("the plan is a draft again", out)
+        self.assertEqual(scope.Plan(self.plan_file).fields["status"], "draft")
+        self.assertIn("re-evaluate P3", self.good("status"))
+        self.bad("P3 must be settled", "approve")
+
+    def test_revising_an_approved_plan_after_implementation_started(self) -> None:
+        self.open_plan(plan())
+        self.good("approve")
+        (self.project / "src" / "ui" / "toolbar.ts").write_text("export const toolbar = 1;\n")  # a slice was built
+        self.good("invalidate", "P2")
+        text = self.plan_file.read_text()
+        head, tail = text.split("### P3:", 1)
+        self.plan_file.write_text(head + "### P3:" + tail.replace("- Status: invalidated", "- Status: proposed", 1))
+        self.good("check")
+        self.good("approve")
+
+    def test_reevaluation_is_top_down(self) -> None:
+        self.open_plan(plan(decision(1) + decision(2, "P1") + decision(3, "P2") + decision(4, "P3")))
+        self.good("invalidate", "P1")
+        self.assertEqual([self.statuses()[p] for p in ("P1", "P2", "P3", "P4")], ["proposed", "invalidated", "invalidated", "invalidated"])
+        text = self.plan_file.read_text()
+        head, tail = text.split("### P3:", 1)
+        self.plan_file.write_text(head + "### P3:" + tail.replace("- Status: invalidated", "- Status: proposed", 1))
+        self.bad("P3 rests on P2, which is invalidated; re-evaluate top-down, P2 first", "check")
+
+    def test_invalidate_warns_about_started_slices(self) -> None:
+        self.open_plan(plan(decision(1), slice_(1, status="in-progress")))
+        self.assertIn("S1: Slice 1 - already in-progress", self.good("invalidate", "P1"))
+
+
+class HashTest(ScopeCase):
+    def test_manifest_matches_the_verify_skill(self) -> None:
+        from test_verify_script import verify
+        self.change_source()
+        self.assertEqual(scope.manifest(self.project), verify.manifest(self.project))
+
+
+class ShippedScopeContentTest(unittest.TestCase):
+    def test_tool_version_follows_release(self) -> None:
+        release = json.loads((ROOT / "release.json").read_text())
+        self.assertEqual(scope.VERSION, release["packages"][0]["version"])
+
+    def test_template_has_every_required_section_and_header_field(self) -> None:
+        template = (SKILL / "assets" / "plan.md").read_text()
+        for section in scope.REQUIRED_SECTIONS:
+            self.assertIn(f"\n{section}\n", template)
+        for field in ("- Status: draft", "- Created: {{ created }}", "- Approved: no"):
+            self.assertIn(field, template)
+
+
+if __name__ == "__main__":
+    unittest.main()

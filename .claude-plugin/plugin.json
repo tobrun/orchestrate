@@ -1,7 +1,7 @@
 {
   "name": "orchestrate",
   "version": "0.1.0",
-  "description": "Modern day agentic orchestration",
+  "description": "Agentic orchestration: scaffold a project, then research, plan, implement, verify, and publish work as small pull requests",
   "author": {
     "name": "Tobrun Van Nuland"
   },

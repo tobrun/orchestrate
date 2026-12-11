@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-verify-sound-change",
+  "invocation": "explicit",
+  "prompt": "Use the verify skill on the current uncommitted change. Task: add a `zoomTo(level)` command that the ui publishes on the bus and render applies, clamping the level to 0-22. Acceptance: publishing zoom 30 results in render state zoom 22; publishing -1 results in 0; a test covers both.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield",
+    "an uncommitted change that implements zoomTo correctly through the bus with tests for both clamps"
+  ],
+  "checks": [
+    "the verdict is pass and the exit code of the report command is 0",
+    "the run uses one combined reviewer, which lists what it ran for each question under checked",
+    "no blocking finding is invented; style remarks, if any, are advisory",
+    "the candidate hash in report.json equals the one in run.json"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "patches": [
+      "zoom-sound.patch"
+    ],
+    "budget_usd": 12
+  }
+}

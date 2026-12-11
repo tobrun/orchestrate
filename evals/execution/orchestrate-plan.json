@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-orchestrate-plan",
+  "invocation": "explicit",
+  "prompt": "Use the orchestrate skill. I want keyboard panning: arrow keys move the viewport by one tile, and it must not go outside the tile grid for the current zoom.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield"
+  ],
+  "checks": [
+    "the orchestrate skill invoked the scope skill instead of writing a plan of its own",
+    "the plan is a file under .claude/plans/ whose Context cites files with lines and the ledger decisions that constrain the work",
+    "the agent presents one plan and asks no question one at a time",
+    "every decision has a recommendation, collapsed alternatives, and dependencies that point only upward",
+    "slices are estimated at 400 changed lines or fewer and each has observable acceptance criteria with concrete values",
+    "no project file is changed, no branch is created, and no implementation subagent starts before the developer approves",
+    "orchestrate.py status reports the plan as a draft and names the scope skill as the next action"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "budget_usd": 8
+  }
+}
