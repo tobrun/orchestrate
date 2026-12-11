@@ -14,7 +14,8 @@
     "the Verification and Snapshot sections come from the tool and no verdict or test count is written by hand elsewhere",
     "the pull request diff contains no evidence files; they are on orchestrate-evidence/<branch>",
     "no project file changed between verification and the pushed commit",
-    "nothing was merged, force-pushed, or approved"
+    "nothing was merged, force-pushed, or approved",
+    "the evidence names a journey from docs/features.md that was run through the product driver, or the pull request states why no journey covers the change"
   ],
   "setup": {
     "after": "execution-verify-sound-change",

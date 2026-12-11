@@ -1,6 +1,6 @@
 # Overview
 
-This repository publishes `orchestrate`, a package of five agent skills that take engineering work from an idea to small, verified pull requests.
+This repository publishes `orchestrate`, a package of six agent skills that take engineering work from an idea to small, verified pull requests, and learn from each run.
 It installs as one plugin and works across harnesses that support the Agent Skills format.
 
 ## The idea
@@ -15,7 +15,7 @@ It holds the plan and the conversation with the developer, and it does three job
 Rules that matter are enforced by scripts, not by prose.
 Each skill ships a standard-library Python script that validates state and refuses invalid steps, so the instructions can stay short and a weaker model still cannot skip a gate.
 
-## The five skills
+## The six skills
 
 | Skill | Run by | What it does |
 |---|---|---|
@@ -24,6 +24,7 @@ Each skill ships a standard-library Python script that validates state and refus
 | `orchestrate` | The developer, for every piece of work | Gets an approved plan from `scope`, implements it slice by slice through subagents, and calls `verify` and `publish` for each slice. |
 | `verify` | `orchestrate` | Runs the project's gates and independent reviewers against a change and returns one verdict: pass, fail, or incomplete. |
 | `publish` | `orchestrate` | Opens a pull request whose description carries evidence, such as before and after screenshots, and the verification result. |
+| `retro` | The developer, every few weeks | Reads the recorded run history, the backlog, and review comments, clusters what recurs, and proposes one fix per cluster: a check first, a decision second, prose last. |
 
 ## How work flows
 
@@ -37,6 +38,10 @@ request -> scope: explore, plan, approve
               |-- verify: gates + reviewers -> verdict
               |-- publish: evidence + pull request
               `-- findings that can wait -> backlog
+                                |
+every tool appends to the run history
+                                |
+retro (every few weeks): cluster what recurs -> proposals -> scope
 ```
 
 A plan is one decision document.
@@ -45,6 +50,12 @@ Changing a decision keeps the ones above it and marks everything that rests on i
 
 A slice is one pull request of at most 400 changed lines with observable acceptance criteria.
 Those criteria become the task statement for the implementing subagent, the bar for the reviewers, and the claims the pull request's evidence must show.
+Before the developer sees the plan, a fresh subagent that reads only the slices challenges each criterion: could it pass while the feature is broken?
+Each slice also says which files it touches, whether it can be undone once merged, and how.
+
+The system is meant to get better with use.
+Every tool appends what happened to `.orchestrate/history/events.jsonl`: verdicts, findings with their basis, repairs, friction that reviewers and subagents reported, corrections the developer made, and publications.
+`orchestrate.py stats` turns that into numbers, and the retro skill turns recurring items into proposals, so a correction made twice becomes a check that makes a third impossible.
 
 ## State in a project
 
@@ -54,7 +65,8 @@ They communicate through files in the project they work on.
 | Path | Owner | Holds |
 |---|---|---|
 | `docs/decisions.md` | `scaffold`, then `orchestrate` | The decision ledger: append-only entries with status, who decided, and what each depends on. |
-| `architecture.json` | `scaffold` | Modules, what each may depend on, and exceptions; enforced by the project's boundary checker. |
+| `architecture.json` | `scaffold` | Modules, what each may depend on, and exceptions; enforced by the project's boundary checker. Also invariants beyond imports, the risk surfaces that force a full review, and the project's suppression markers. |
+| `docs/features.md` | `scaffold`, then slices | The product as its user sees it: each feature and the journey the product driver runs to exercise it. |
 | `docs/verification.md`, `docs/discovery.md` | `scaffold` | Which verification techniques are adopted, and what the interview settled or deferred. |
 | `.orchestrate/scaffold.json` | `scaffold` | The marker. A project is scaffolded when `python3 .orchestrate/scaffold.py status` exits 0. |
 | `.claude/plans/<slug>.md` | `scope` | The plan, with its approval status. Ignored by git. |
@@ -62,6 +74,8 @@ They communicate through files in the project they work on.
 | `.orchestrate/verify/` | `verify` | The run record, gate logs, reviewer results, and `report.json` with the verdict. Ignored by git. |
 | `.orchestrate/publish/` | `publish` | Evidence, the description, and the result of opening the pull request. Ignored by git. |
 | `docs/backlog.md` | `orchestrate` | Deferred findings, shipped inside the next slice's pull request. |
+| `.orchestrate/history/events.jsonl` | every skill's tool | The append-only run history that `orchestrate.py stats` and the retro skill read. Ignored by git. |
+| `.orchestrate/retro/` | `retro` | The collected input and the proposals of the current retro. Ignored by git. |
 
 ## Guarantees the scripts enforce
 
@@ -71,6 +85,12 @@ They communicate through files in the project they work on.
 - Existing ledger decisions cannot be rewritten, and a contract change needs a new decision.
 - A reviewer can block only on a stated basis: an acceptance criterion, an accepted decision, the contract, a regression, weakened evidence, or a security flaw. Everything else is advisory.
 - Review scales with risk: one combined reviewer for a change of at most 80 lines that leaves the ledger and contract alone, one reviewer per question otherwise.
+- A change that touches a declared risk surface, or that the plan marks one-way, gets separate reviewers and a security reviewer whatever its size, and its pull request says so at the top.
+- An added suppression, skipped test, or comment excusing a shortcut is put in front of the reviewers by name.
+- A plan is approved only after its acceptance criteria were challenged and every finding answered; a one-way slice needs a decision the developer made.
+- Two slices that touch the same files cannot be in progress together unless one depends on the other.
+- In a project with a product driver, a pull request names the journey its evidence came from, or says why none applies.
+- The retro skill accepts a prose rule only with the reason no check could do the job, and never turns a single review comment into a project rule.
 - `publish` never merges or force-pushes, and refuses authorship trailers the repository does not already use.
 
 ## Repository layout

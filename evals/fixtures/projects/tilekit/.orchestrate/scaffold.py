@@ -7,8 +7,9 @@ Usage:
   scaffold.py install                  copy this tool to .orchestrate/scaffold.py
   scaffold.py next-id                  print the next free decision id
   scaffold.py impact D-0004            list everything that rests on a decision
-  scaffold.py check [--ledger-only]    validate ledger, contract, plan, and AGENTS.md
+  scaffold.py check [--ledger-only]    validate ledger, discovery, contract, plan, feature map, and AGENTS.md
   scaffold.py mark --mode ... --verify CMD --boundaries CMD --boundaries-self-test CMD
+                   (--driver CMD | --no-driver REASON) [--invariants CMD]
                                        run the gates, then write the scaffold marker
   scaffold.py status                   exit 0 only if the project is scaffolded
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import fnmatch
+import hashlib
 import json
 import re
 import shutil
@@ -28,12 +30,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 LEDGER = "docs/decisions.md"
 ARCHITECTURE_DOC = "docs/architecture.md"
 PLAN = "docs/verification.md"
+DISCOVERY = "docs/discovery.md"
 CONTRACT = "architecture.json"
+FEATURES = "docs/features.md"
 AGENTS = "AGENTS.md"
 MARKER = ".orchestrate/scaffold.json"
 TOOL = ".orchestrate/scaffold.py"
@@ -43,12 +47,45 @@ CONTRACT_SCHEMA = "orchestrate-architecture/v1"
 BLOCK_BEGIN = "<!-- orchestrate:scaffold:begin -->"
 BLOCK_END = "<!-- orchestrate:scaffold:end -->"
 MODES = ("greenfield", "brownfield")
+# The block is an entry map. Past this many nonblank lines it has started to copy what the documents it points to already say.
+BLOCK_MAX_LINES = 30
+JOURNEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 STATUSES = ("proposed", "accepted", "needs-review", "superseded", "retired")
 DEAD = ("superseded", "retired")
 DECIDERS = ("human", "agent", "inherited")
 LEDGER_FIELDS = ("status", "date", "decided by", "depends on", "supersedes", "enforced by")
 PLAN_STATUSES = ("adopted", "planned", "not-applicable")
+DISCOVERY_STATUSES = ("decided", "deferred", "not-applicable")
+
+# Topics the discovery interview must settle before the foundation is fixed.
+TOPICS = {
+    "Product": (
+        "Purpose and users", "Scope and non-goals", "Success criteria", "Critical user journeys",
+    ),
+    "Domain": (
+        "Domain model and invariants", "Data ownership and lifecycle", "Ambiguous and edge-case behavior",
+    ),
+    "Interfaces": (
+        "External systems and integrations", "Public interface and compatibility", "Trust boundaries and untrusted input",
+    ),
+    "Architecture": (
+        "Module responsibilities", "Communication between modules", "State and concurrency",
+        "Failure modes and recovery", "Configuration and environments", "Hazardous capabilities",
+    ),
+    "Quality": (
+        "Performance and scale", "Security and privacy", "Accessibility and localization", "Observability",
+    ),
+    "Delivery": (
+        "Platforms and runtime", "Build and distribution", "Release and rollback", "Dependency policy",
+    ),
+    "People": (
+        "Ownership and approval", "Agent authority limits", "Constraints and deadlines",
+    ),
+    "Legacy": (
+        "Existing debt and violations", "Migration and compatibility with current users",
+    ),
+}
 
 # Verification techniques every plan must give a disposition for.
 # After Cindy Sridharan, "Testing in Production, the safe way".
@@ -344,7 +381,7 @@ def load_contract(root: Path, decisions: dict[str, dict], report: Report) -> dic
         report.error(f"{CONTRACT}: top level must be an object")
         return None
 
-    known = {"schema", "default_dependency_policy", "source_roots", "ignore", "modules", "rules", "exceptions"}
+    known = {"schema", "default_dependency_policy", "source_roots", "ignore", "modules", "rules", "exceptions", "invariants", "risk", "suppressions"}
     for key in sorted(contract.keys() - known):
         report.error(f"{CONTRACT}: unknown key '{key}'")
     if contract.get("schema") != CONTRACT_SCHEMA:
@@ -477,6 +514,73 @@ def load_contract(root: Path, decisions: dict[str, dict], report: Report) -> dic
             report.warn(f"{where}: review date {item['review_by']} has passed")
         cite(decisions, item.get("decision"), where, report)
 
+    invariants = contract.get("invariants", [])
+    if not isinstance(invariants, list):
+        report.error(f"{CONTRACT}: invariants must be a list")
+        invariants = []
+    for index, item in enumerate(invariants):
+        where = f"{CONTRACT}: invariants[{index}]"
+        if not isinstance(item, dict):
+            report.error(f"{where} must be an object")
+            continue
+        for key in sorted(item.keys() - {"id", "forbids", "allowed_in", "why", "instead", "decision", "fixture"}):
+            report.error(f"{where}: unknown key '{key}'")
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not item_id.strip():
+            report.error(f"{where}: id is required")
+        elif item_id in seen_rules:
+            report.error(f"{where}: duplicate id '{item_id}'")
+        else:
+            seen_rules.add(item_id)
+        for key, hint in (("forbids", "must describe the code shape that is not allowed"), ("why", "is required so the failure explains itself"),
+                          ("instead", "is required so the failure names the root-cause fix")):
+            if not isinstance(item.get(key), str) or not item[key].strip():
+                report.error(f"{where}: '{key}' {hint}")
+        allowed = item.get("allowed_in", [])
+        if not isinstance(allowed, list) or not all(isinstance(p, str) and p.strip() for p in allowed):
+            report.error(f"{where}: allowed_in must be a list of path patterns, empty when the shape is allowed nowhere")
+        fixture = clean_path(item.get("fixture"))
+        if fixture is None or not (root / fixture).exists():
+            report.error(f"{where}: fixture {item.get('fixture')!r} does not exist; every invariant ships with an invalid example its check must reject")
+        cite(decisions, item.get("decision"), where, report)
+
+    risk = contract.get("risk", [])
+    if not isinstance(risk, list):
+        report.error(f"{CONTRACT}: risk must be a list")
+        risk = []
+    seen_risk: set[str] = set()
+    for index, item in enumerate(risk):
+        where = f"{CONTRACT}: risk[{index}]"
+        if not isinstance(item, dict):
+            report.error(f"{where} must be an object")
+            continue
+        for key in sorted(item.keys() - {"id", "capability", "paths", "why", "decision"}):
+            report.error(f"{where}: unknown key '{key}'")
+        item_id = item.get("id")
+        if not isinstance(item_id, str) or not item_id.strip():
+            report.error(f"{where}: id is required")
+        elif item_id in seen_risk:
+            report.error(f"{where}: duplicate id '{item_id}'")
+        else:
+            seen_risk.add(item_id)
+        for key in ("capability", "why"):
+            if not isinstance(item.get(key), str) or not item[key].strip():
+                report.error(f"{where}: '{key}' is required")
+        paths = item.get("paths")
+        if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() and not p.startswith("/") for p in paths):
+            report.error(f"{where}: paths must be a nonempty list of patterns relative to the repository root")
+        cite(decisions, item.get("decision"), where, report)
+
+    suppressions = contract.get("suppressions", [])
+    if not isinstance(suppressions, list) or not all(isinstance(p, str) and p.strip() for p in suppressions):
+        report.error(f"{CONTRACT}: suppressions must be a list of regular expressions")
+        suppressions = []
+    for pattern in suppressions:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            report.error(f"{CONTRACT}: suppressions pattern {pattern!r} is not a valid regular expression: {exc}")
+
     roots = contract.get("source_roots")
     if not isinstance(roots, list) or not roots:
         report.error(f"{CONTRACT}: source_roots must be a nonempty list")
@@ -505,42 +609,120 @@ def load_contract(root: Path, decisions: dict[str, dict], report: Report) -> dic
 # ----------------------------------------------------------------------------- plan
 
 
-def load_plan(root: Path, report: Report) -> None:
-    text = read_text(root, PLAN, report)
+def load_table(root: Path, rel: str, catalog: dict, statuses: tuple, hint: str, report: Report) -> dict | None:
+    """Read a four-column disposition table and require exactly one row per catalog entry."""
+    text = read_text(root, rel, report)
     if text is None:
-        return
-    expected = {(phase.lower(), name.lower()): (phase, name) for phase, names in CATALOG.items() for name in names}
-    seen: dict[tuple[str, str], str] = {}
+        return None
+    expected = {(group.lower(), name.lower()): (group, name) for group, names in catalog.items() for name in names}
+    seen: dict[tuple[str, str], tuple[str, str]] = {}
+    other_table = in_table = False
     for number, line in enumerate(text.splitlines(), start=1):
+        if not line.startswith("|"):
+            other_table = in_table = False
+            continue
+        cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+        if not in_table:
+            # A table with another shape, such as the two-column risk table, is not the disposition table.
+            in_table, other_table = True, len(cells) != 4
+        if other_table:
+            continue
+        where = f"{rel}:{number}"
+        if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+            continue
+        if len(cells) != 4:
+            report.error(f"{where}: expected 4 cells: group, item, status, evidence")
+            continue
+        group, name, status, evidence = cells
+        if status.lower() == "status":
+            continue
+        key = (group.lower(), name.lower())
+        if key not in expected:
+            report.error(f"{where}: '{group} / {name}' is not in the catalog")
+            continue
+        if key in seen:
+            report.error(f"{where}: '{group} / {name}' is listed twice")
+            continue
+        seen[key] = (status, evidence)
+        if status not in statuses:
+            report.error(f"{where}: status '{status}' is not one of {', '.join(statuses)}")
+        if not evidence or re.search(r"<[A-Za-z][^>]*>", evidence):
+            report.error(f"{where}: {hint}")
+    for key, (group, name) in expected.items():
+        if key not in seen:
+            report.error(f"{rel}: no disposition for '{group} / {name}'")
+    return seen
+
+
+def load_plan(root: Path, report: Report) -> None:
+    seen = load_table(
+        root, PLAN, CATALOG, PLAN_STATUSES,
+        "state the command or mechanism (adopted), the trigger (planned), or the reason (not-applicable)", report,
+    )
+    for phase, name in REQUIRED_ADOPTED:
+        status = (seen or {}).get((phase.lower(), name.lower()), (None, ""))[0]
+        if status is not None and status != "adopted":
+            report.error(f"{PLAN}: '{phase} / {name}' must be adopted; the boundary checker is part of every scaffold")
+
+
+def load_discovery(root: Path, decisions: dict[str, dict], report: Report) -> int:
+    """Validate the discovery coverage table. Returns the number of deferred topics."""
+    seen = load_table(
+        root, DISCOVERY, TOPICS, DISCOVERY_STATUSES,
+        "cite the decision ids (decided), the owner and trigger (deferred), or the reason (not-applicable)", report,
+    )
+    deferred = 0
+    for (group, name), (status, evidence) in (seen or {}).items():
+        label = next(f"{g} / {n}" for g, names in TOPICS.items() for n in names if (g.lower(), n.lower()) == (group, name))
+        if status == "deferred":
+            deferred += 1
+        if status != "decided":
+            continue
+        refs = re.findall(r"D-\d{4,}", evidence)
+        if not refs:
+            report.error(f"{DISCOVERY}: '{label}' is decided but cites no decision id")
+        for ref in refs:
+            if ref not in decisions:
+                report.error(f"{DISCOVERY}: '{label}' cites {ref}, which is not in {LEDGER}")
+            elif decisions[ref]["status"] in DEAD:
+                report.error(f"{DISCOVERY}: '{label}' cites {ref}, which is {decisions[ref]['status']}; cite the live decision")
+    return deferred
+
+
+def load_features(root: Path, report: Report, required: bool) -> list[str]:
+    """Validate the feature map and return its journey names. The map is required once the project has a product driver."""
+    path = root / FEATURES
+    if not path.is_file():
+        if required:
+            report.error(f"{FEATURES}: file is missing; a project with a product driver maps each feature to the journey that exercises it")
+        return []
+    features: set[str] = set()
+    journeys: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
-        if cells[0].lower() == "phase" or all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+        where = f"{FEATURES}:{number}"
+        if all(re.fullmatch(r":?-+:?", cell) for cell in cells) or cells[0].lower() == "feature":
             continue
-        where = f"{PLAN}:{number}"
-        if len(cells) != 4:
-            report.error(f"{where}: expected 4 cells: phase, technique, status, evidence")
+        if len(cells) != 3:
+            report.error(f"{where}: expected 3 cells: feature, journey, what the user can do")
             continue
-        phase, technique, status, evidence = cells
-        key = (phase.lower(), technique.lower())
-        if key not in expected:
-            report.error(f"{where}: '{phase} / {technique}' is not in the verification catalog")
-            continue
-        if key in seen:
-            report.error(f"{where}: '{phase} / {technique}' is listed twice")
-            continue
-        seen[key] = status
-        if status not in PLAN_STATUSES:
-            report.error(f"{where}: status '{status}' is not one of {', '.join(PLAN_STATUSES)}")
-        if not evidence or evidence.startswith("<"):
-            report.error(f"{where}: state the command or mechanism (adopted), the trigger (planned), or the reason (not-applicable)")
-    for key, (phase, name) in expected.items():
-        if key not in seen:
-            report.error(f"{PLAN}: no disposition for '{phase} / {name}'")
-    for phase, name in REQUIRED_ADOPTED:
-        status = seen.get((phase.lower(), name.lower()))
-        if status is not None and status != "adopted":
-            report.error(f"{PLAN}: '{phase} / {name}' must be adopted; the boundary checker is part of every scaffold")
+        feature, journey, purpose = cells[0].strip("`"), cells[1].strip("`"), cells[2]
+        if not feature or feature.lower() in features:
+            report.error(f"{where}: feature '{feature}' is empty or listed twice")
+        features.add(feature.lower())
+        if not JOURNEY_RE.fullmatch(journey):
+            report.error(f"{where}: journey '{journey}' must be a name the driver accepts: lowercase letters, digits, dot, dash, underscore")
+        elif journey in journeys:
+            report.error(f"{where}: journey '{journey}' is listed twice; one journey per feature")
+        else:
+            journeys.append(journey)
+        if not purpose or re.search(r"<[A-Za-z][^>]*>", purpose):
+            report.error(f"{where}: say what the user can do with '{feature}', from their point of view")
+    if not features:
+        report.error(f"{FEATURES}: no features listed")
+    return journeys
 
 
 # --------------------------------------------------------------------------- agents
@@ -554,23 +736,44 @@ def load_agents(root: Path, report: Report, verify_command: str | None = None) -
         report.error(f"{AGENTS}: expected exactly one block between '{BLOCK_BEGIN}' and '{BLOCK_END}'")
         return
     block = text[text.index(BLOCK_BEGIN):text.index(BLOCK_END)]
-    for needle in (LEDGER, CONTRACT, ARCHITECTURE_DOC, PLAN, TOOL):
+    for needle in (LEDGER, DISCOVERY, CONTRACT, ARCHITECTURE_DOC, PLAN, TOOL):
         if needle not in block:
             report.error(f"{AGENTS}: the scaffold block does not mention {needle}")
     if re.search(r"<[a-z][a-z0-9 _-]*>", block):
         report.error(f"{AGENTS}: the scaffold block still contains template placeholders")
+    length = sum(1 for line in block.splitlines()[1:] if line.strip())
+    if length > BLOCK_MAX_LINES:
+        report.error(f"{AGENTS}: the scaffold block has {length} nonblank lines; the limit is {BLOCK_MAX_LINES}. "
+                     "Keep the commands, the stop conditions, and the pointers, and move the rest to the documents it points to")
     if verify_command and verify_command not in block:
         report.error(f"{AGENTS}: the scaffold block does not state the verify command '{verify_command}'")
 
 
-def static_checks(root: Path, report: Report, verify_command: str | None = None) -> dict | None:
+def static_checks(root: Path, report: Report, verify_command: str | None = None, driver: bool | None = None) -> dict | None:
     decisions = load_ledger(root, report)
     contract = load_contract(root, decisions, report)
     if not (root / ARCHITECTURE_DOC).is_file():
         report.error(f"{ARCHITECTURE_DOC}: file is missing")
+    load_discovery(root, decisions, report)
     load_plan(root, report)
+    if driver is None:
+        driver = bool(marker_commands(root).get("driver"))
+    load_features(root, report, required=driver)
     load_agents(root, report, verify_command)
     return contract
+
+
+def marker_commands(root: Path) -> dict:
+    try:
+        commands = json.loads((root / MARKER).read_text(encoding="utf-8")).get("commands")
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return {}
+    return commands if isinstance(commands, dict) else {}
+
+
+def tool_hash(root: Path) -> str | None:
+    path = root / TOOL
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
 # ------------------------------------------------------------------------- commands
@@ -657,7 +860,7 @@ def cmd_check(root: Path, args: argparse.Namespace) -> int:
     report.emit()
     if report.errors:
         return 1
-    print("ok: ledger valid" if args.ledger_only else "ok: ledger, contract, verification plan, and AGENTS.md valid")
+    print("ok: ledger valid" if args.ledger_only else "ok: ledger, discovery, contract, verification plan, feature map, and AGENTS.md valid")
     return 0
 
 
@@ -665,14 +868,23 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
     commands = {
         "boundaries": args.boundaries,
         "boundaries_self_test": args.boundaries_self_test,
+        **({"invariants": args.invariants} if args.invariants is not None else {}),
         "verify": args.verify,
     }
+    driver = (args.driver or "").strip()
+    no_driver = (args.no_driver or "").strip()
     cmd_install(root, args)
     report = Report()
     for name, command in commands.items():
         if not command.strip():
             report.error(f"the {name} command is empty")
-    contract = static_checks(root, report, args.verify)
+    if args.driver is not None and not driver:
+        report.error("the driver command is empty")
+    if args.no_driver is not None and len(no_driver) < 20:
+        report.error("--no-driver needs the reason this product cannot be driven end to end, in a sentence")
+    contract = static_checks(root, report, args.verify, driver=bool(driver))
+    if contract and contract.get("invariants") and args.invariants is None:
+        report.error(f"{CONTRACT} declares invariants; pass --invariants with the command that checks them and proves it rejects each fixture")
     needs_review = [w for w in report.warnings if "needs review" in w]
     if needs_review:
         report.error("decisions that need review must be resolved before the project is marked scaffolded")
@@ -691,6 +903,16 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
         if subprocess.run(command, shell=True, cwd=root, check=False).returncode != 0:
             print(f"error: the {name} command failed; not marked", file=sys.stderr)
             return 1
+    if driver:
+        print(f"running driver: {driver} --list", flush=True)
+        listing = subprocess.run(f"{driver} --list", shell=True, cwd=root, capture_output=True, text=True, check=False)
+        known = {line.strip() for line in listing.stdout.splitlines() if line.strip()}
+        missing = [j for j in load_features(root, Report(), required=True) if j not in known]
+        if listing.returncode != 0 or missing:
+            detail = f"exit {listing.returncode}" if listing.returncode != 0 else f"it does not list {', '.join(missing)}"
+            print(f"error: '{driver} --list' must print every journey in {FEATURES}, one per line ({detail}); not marked", file=sys.stderr)
+            return 1
+        commands["driver"] = driver
 
     data = {
         "schema": MARKER_SCHEMA,
@@ -699,13 +921,17 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
         "completed_on": datetime.date.today().isoformat(),
         "paths": {
             "ledger": LEDGER,
+            "discovery": DISCOVERY,
             "architecture": CONTRACT,
             "architecture_doc": ARCHITECTURE_DOC,
             "verification_plan": PLAN,
             "agents": AGENTS,
             "tool": TOOL,
+            **({"features": FEATURES} if (root / FEATURES).is_file() else {}),
         },
         "commands": commands,
+        **({} if driver else {"no_driver_reason": no_driver}),
+        "tool_sha256": tool_hash(root),
     }
     marker.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     print(f"marked: wrote {MARKER}")
@@ -733,8 +959,14 @@ def cmd_status(root: Path, _args: argparse.Namespace) -> int:
         for name in ("verify", "boundaries", "boundaries_self_test"):
             if data and (not isinstance(commands.get(name), str) or not commands[name].strip()):
                 report.error(f"{MARKER}: commands.{name} is missing")
+        for name in ("invariants", "driver"):
+            if name in commands and (not isinstance(commands[name], str) or not commands[name].strip()):
+                report.error(f"{MARKER}: commands.{name} is empty")
+        recorded = data.get("tool_sha256")
+        if recorded and recorded != tool_hash(root):
+            report.error(f"{TOOL}: differs from the copy the marker was written with; restore it, or rerun the scaffold skill's install and mark steps")
         verify = commands.get("verify") if isinstance(commands.get("verify"), str) else None
-        static_checks(root, report, verify)
+        static_checks(root, report, verify, driver=bool(commands.get("driver")))
     report.emit()
     if report.errors:
         print("scaffolded: no")
@@ -756,7 +988,7 @@ def main() -> int:
     impact = sub.add_parser("impact", parents=[common], help="list everything that rests on a decision")
     impact.add_argument("decision", help="decision id, for example D-0004")
     impact.set_defaults(run=cmd_impact)
-    check = sub.add_parser("check", parents=[common], help="validate ledger, contract, plan, and AGENTS.md")
+    check = sub.add_parser("check", parents=[common], help="validate ledger, discovery, contract, plan, feature map, and AGENTS.md")
     check.add_argument("--ledger-only", action="store_true", help="validate only the decision ledger")
     check.set_defaults(run=cmd_check)
     mark = sub.add_parser("mark", parents=[common], help="run the gates, then write the scaffold marker")
@@ -764,6 +996,10 @@ def main() -> int:
     mark.add_argument("--verify", required=True, help="the single command that runs every blocking check")
     mark.add_argument("--boundaries", required=True, help="the boundary checker command")
     mark.add_argument("--boundaries-self-test", required=True, help="command proving the checker rejects a planted violation")
+    mark.add_argument("--invariants", help="command that checks the contract's invariants and proves each fixture is rejected")
+    product = mark.add_mutually_exclusive_group(required=True)
+    product.add_argument("--driver", help="command that runs a named journey against the built product; '<command> --list' prints the journeys")
+    product.add_argument("--no-driver", help="why this product cannot be driven end to end")
     mark.set_defaults(run=cmd_mark)
     sub.add_parser("status", parents=[common], help="exit 0 only if the project is scaffolded").set_defaults(run=cmd_status)
 

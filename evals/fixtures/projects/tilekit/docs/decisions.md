@@ -252,3 +252,20 @@ Decision: `npm run verify` runs formatting and lint, type checking, the boundary
 Consequences: A change is complete only when `npm run verify` exits 0. New blocking checks are added to that command, not beside it.
 
 Reconsider when: the command becomes too slow to run before every change, at which point slow checks get their own named command and cadence.
+
+## D-0015: A product driver walks every feature's journey against the built package
+
+- Status: accepted
+- Date: 2026-12-11
+- Decided by: agent (Claude, delegated by the owner)
+- Depends on: D-0008, D-0014
+- Supersedes: none
+- Enforced by: `npm run drive -- --all` in the verify command
+
+Context: Tests exercise modules from source. Nothing showed, step by step, what a consumer of the built package observes, and every reviewer improvised a way to find out.
+
+Decision: `docs/features.md` lists the features a consumer would name, each with one journey. `tools/driver/drive.mjs` walks a named journey through the package's public exports and prints every step with what was observed; it exits non-zero when a step fails. A change that adds a feature adds its row and its journey in the same pull request.
+
+Consequences: Evidence for a change names the journey it came from. The driver lives outside the source roots and is not classified by the boundary checker.
+
+Reconsider when: the library gains a display surface, at which point journeys capture frames instead of the status line.

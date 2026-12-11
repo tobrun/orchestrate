@@ -52,14 +52,17 @@ Each slice is one pull request of at most 400 changed lines that can be reviewed
 - Depends on: none
 - Decisions: {{ P1, or none }}
 - Size: ~{{ estimated changed lines }}
+- Reversibility: {{ two-way, or one-way when it cannot be undone once merged and run }}
 
-Files: {{ the files this slice will create or change }}
+Files: {{ the paths this slice will create or change, comma-separated }}
 
 Acceptance:
 
 - {{ an observation a person could make of the finished slice, with concrete values }}
 
 Evidence: {{ what the pull request will show: the screen, command, or example that demonstrates the acceptance criteria }}
+
+Undo: {{ how the change is rolled back after merge; for a one-way slice, what cannot be undone and why that is acceptable }}
 
 ## Out of scope
 

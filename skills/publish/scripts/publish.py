@@ -8,9 +8,9 @@ Standard library only. Uses git and the GitHub CLI (gh).
 Usage:
   publish.py start [--allow-incomplete]     check preconditions and open a publish run
   publish.py evidence --kind KIND --file FILE --claim TEXT --method TEXT --boundary TEXT
-                      [--conditions TEXT] [--before FILE] [--preview FILE]
+                      [--conditions TEXT] [--before FILE] [--preview FILE] [--journey NAME]
                                             record one piece of evidence
-  publish.py open --title TITLE [--base BRANCH] [--draft] [--no-visual REASON] [--dry-run]
+  publish.py open --title TITLE [--base BRANCH] [--draft] [--no-visual REASON] [--no-journey REASON] [--dry-run]
                                             push, upload evidence, open or update the pull request
 
 Every command accepts --root (default: current directory).
@@ -20,6 +20,7 @@ Exit codes: 0 success, 2 usage error, 3 blocked.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
 import re
@@ -28,12 +29,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 RUN_DIR = ".orchestrate/publish"
 VERIFY_REPORT = ".orchestrate/verify/report.json"
 VERIFY_TASK = ".orchestrate/verify/task.md"
 SCAFFOLD_TOOL = ".orchestrate/scaffold.py"
+MARKER = ".orchestrate/scaffold.json"
+HISTORY_DIR = ".orchestrate/history"
+HISTORY_SCHEMA = "orchestrate-history/v1"
 RUN_SCHEMA = "orchestrate-publish-run/v1"
 RESULT_SCHEMA = "orchestrate-publish-result/v1"
 REPORT_SCHEMA = "orchestrate-verify-report/v1"
@@ -43,7 +47,7 @@ BLOCKED = 3
 KINDS = {
     "screenshot": (".png", ".jpg", ".jpeg", ".gif", ".webp"),
     "video": (".mp4", ".mov", ".webm"),
-    "transcript": (".txt", ".log", ".md"),
+    "transcript": (".txt", ".log", ".md", ".json"),
 }
 VISUAL_KINDS = ("screenshot", "video")
 IMAGE_LIMIT = 10 * 1024 * 1024
@@ -90,6 +94,30 @@ def read_json(path: Path, what: str) -> dict:
 
 def write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def record(root: Path, event: str, **data: object) -> None:
+    """Append one event to the project's run history, which git ignores. History never fails a command."""
+    try:
+        directory = root / HISTORY_DIR
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / ".gitignore").write_text("*\n", encoding="utf-8")
+        entry = {"schema": HISTORY_SCHEMA, "at": datetime.datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z"),
+                 "tool": "publish", "event": event, **data}
+        with (directory / "events.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
+def driver_command(root: Path) -> str | None:
+    """The product driver the scaffold marker records, if the project has one."""
+    try:
+        commands = json.loads((root / MARKER).read_text(encoding="utf-8")).get("commands", {})
+    except (OSError, json.JSONDecodeError, AttributeError):
+        return None
+    driver = commands.get("driver") if isinstance(commands, dict) else None
+    return driver.strip() if isinstance(driver, str) and driver.strip() else None
 
 
 def candidate(root: Path) -> str:
@@ -159,6 +187,7 @@ def cmd_start(root: Path, args: argparse.Namespace) -> int:
         "repository": {"name": repo["nameWithOwner"], "url": repo["url"].rstrip("/"),
                        "default_branch": (repo.get("defaultBranchRef") or {}).get("name") or "main"},
         "task": VERIFY_TASK if (root / VERIFY_TASK).is_file() else None,
+        "driver": driver_command(root),
         "verify_report": VERIFY_REPORT,
         "description": f"{RUN_DIR}/description.md",
     }
@@ -203,6 +232,9 @@ def cmd_evidence(root: Path, args: argparse.Namespace) -> int:
         raise Blocked("--before applies to screenshots only")
     if args.preview and args.kind != "video":
         raise Blocked("--preview applies to videos only")
+    journey = (args.journey or "").strip() or None
+    if journey and not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", journey):
+        raise Blocked("--journey must be the journey's name as the feature map lists it: lowercase letters, digits, dot, dash, underscore")
     items = load_evidence(root)
     number = len(items) + 1
     name = f"{number:02d}-{slug(args.claim)}"
@@ -215,6 +247,7 @@ def cmd_evidence(root: Path, args: argparse.Namespace) -> int:
         "method": args.method.strip(),
         "boundary": args.boundary.strip(),
         "conditions": (args.conditions or "").strip() or None,
+        "journey": journey,
         "before": stage(root, args.before, ("screenshot",), IMAGE_LIMIT, f"{name}-before", "before") if args.before else None,
         "preview": stage(root, args.preview, ("screenshot",), IMAGE_LIMIT, f"{name}-preview", "preview") if args.preview else None,
     }
@@ -236,10 +269,38 @@ def cell(text: object) -> str:
     return str(text if text is not None else "").replace("|", "\\|").replace("\n", " ").strip()
 
 
-def render_evidence(root: Path, items: list[dict], url: str, no_visual: str | None) -> str:
+def behavior_model(root: Path) -> str | None:
+    """The state chart the approved plan drew for this slice: the first mermaid block under 'Behavior:' in the task statement."""
+    try:
+        text = (root / VERIFY_TASK).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    match = re.search(r"^Behavior:.*?^```mermaid\s*\n(.*?)^```", text, re.M | re.S)
+    return match.group(1).rstrip() if match and "stateDiagram" in match.group(1) else None
+
+
+def merge_danger(report: dict) -> str | None:
+    """A line for the top of the description when merging this is not an ordinary, reversible step."""
+    surfaces = ", ".join(f"{r.get('capability')} ({r.get('id')})" for r in report.get("risk") or [])
+    if report.get("reversibility") == "one-way":
+        undo = f" {report['undo'].rstrip('.')}." if report.get("undo") else ""
+        touched = f" Risk surfaces touched: {surfaces}." if surfaces else ""
+        return f"> **Merge danger: this change is one-way.** It cannot be fully undone by reverting the pull request.{undo}{touched}"
+    if surfaces:
+        return f"> **Risk surfaces touched:** {surfaces}. Reviewed by separate reviewers including security; see Verification."
+    return None
+
+
+def render_evidence(root: Path, items: list[dict], url: str, no_visual: str | None, driver: str | None = None, no_journey: str | None = None) -> str:
     out = ["## Evidence", ""]
     if not any(i["kind"] in VISUAL_KINDS for i in items):
         out += [f"No screenshot or video is attached: {no_visual}", ""]
+    if driver and not any(i.get("journey") for i in items):
+        out += [f"No journey was run through the product driver: {no_journey}", ""]
+    model = behavior_model(root)
+    if model:
+        out += ["### Behavior model", "", "The states and transitions the approved plan set for this change, from the user's point of view.",
+                "Check the captures below against it.", "", "```mermaid", model, "```", ""]
     for item in items:
         out += [f"### {item['id']}. {item['claim']}", ""]
         link = f"{url}/{item['file']}"
@@ -260,6 +321,8 @@ def render_evidence(root: Path, items: list[dict], url: str, no_visual: str | No
             fence = "````" if any("```" in line for line in shown) else "```"
             out += ["<details><summary>Transcript</summary>", "", f"{fence}text", *shown, fence, "", "</details>", "",
                     f"Full output ({note}unedited): [{item['file']}]({link})", ""]
+        if item.get("journey"):
+            out += [f"- Journey: `{item['journey']}`" + (f", run through the product driver `{driver}`" if driver else "")]
         out += [f"- How it was produced: {item['method']}"]
         if item["conditions"]:
             out += [f"- Conditions: {item['conditions']}"]
@@ -289,12 +352,17 @@ def render_verification(report: dict) -> str:
     return "\n".join(out)
 
 
-def render_body(root: Path, run_record: dict, report: dict, items: list[dict], evidence_url: str, snapshot: dict, no_visual: str | None) -> str:
+def render_body(root: Path, run_record: dict, report: dict, items: list[dict], evidence_url: str, snapshot: dict, no_visual: str | None,
+                no_journey: str | None = None) -> str:
     description = (root / RUN_DIR / "description.md").read_text(encoding="utf-8")
     snapshot_lines = ["## Snapshot", "", "| | |", "|---|---|"] + [f"| {k} | `{v}` |" for k, v in snapshot.items()]
     body = description
-    for marker, text in zip(MARKERS, (render_evidence(root, items, evidence_url, no_visual), render_verification(report), "\n".join(snapshot_lines))):
+    evidence = render_evidence(root, items, evidence_url, no_visual, run_record.get("driver"), no_journey)
+    for marker, text in zip(MARKERS, (evidence, render_verification(report), "\n".join(snapshot_lines))):
         body = body.replace(marker, text)
+    danger = merge_danger(report)
+    if danger:
+        body = danger + "\n\n" + body
     if run_record["verdict"] == "incomplete":
         body = ("> **Verification is incomplete.** This pull request is a draft. The gaps are listed under Verification and must be closed before merge.\n\n" + body)
     if len(body) > BODY_LIMIT:
@@ -379,6 +447,13 @@ def cmd_open(root: Path, args: argparse.Namespace) -> int:
         raise Blocked("no screenshot or video is recorded; capture one, or pass --no-visual with the reason the change cannot be shown visually")
     if visual and no_visual:
         raise Blocked("--no-visual contradicts the recorded screenshot or video")
+    journeys = sorted({i["journey"] for i in items if i.get("journey")})
+    no_journey = (args.no_journey or "").strip()
+    if run_record.get("driver") and not journeys and len(no_journey) < 20:
+        raise Blocked(f"this project has a product driver ({run_record['driver']}) and no evidence names the journey it ran; "
+                      "capture through the driver and pass --journey, or pass --no-journey with the reason no journey covers this change")
+    if journeys and no_journey:
+        raise Blocked("--no-journey contradicts the evidence recorded with --journey")
     check_description(root)
 
     repo = run_record["repository"]
@@ -394,7 +469,8 @@ def cmd_open(root: Path, args: argparse.Namespace) -> int:
     snapshot = {"Base branch": base, "Head": head, "Candidate hash": run_record["candidate"]}
 
     if args.dry_run:
-        body = render_body(root, run_record, report, items, f"{repo['url']}/blob/EVIDENCE-COMMIT", {**snapshot, "Evidence": "not uploaded (dry run)"}, no_visual)
+        body = render_body(root, run_record, report, items, f"{repo['url']}/blob/EVIDENCE-COMMIT", {**snapshot, "Evidence": "not uploaded (dry run)"},
+                           no_visual, no_journey)
         (root / RUN_DIR / "body.md").write_text(body, encoding="utf-8")
         print(f"dry run: wrote {RUN_DIR}/body.md; nothing was pushed")
         return 0
@@ -402,7 +478,7 @@ def cmd_open(root: Path, args: argparse.Namespace) -> int:
     git(root, "push", "-q", "-u", "origin", f"HEAD:refs/heads/{branch}")
     evidence_branch, evidence_commit = upload_evidence(root, branch, head)
     body = render_body(root, run_record, report, items, f"{repo['url']}/blob/{evidence_commit}",
-                       {**snapshot, "Evidence": f"{evidence_commit} on {evidence_branch}"}, no_visual)
+                       {**snapshot, "Evidence": f"{evidence_commit} on {evidence_branch}"}, no_visual, no_journey)
     body_path = root / RUN_DIR / "body.md"
     body_path.write_text(body, encoding="utf-8")
 
@@ -431,9 +507,12 @@ def cmd_open(root: Path, args: argparse.Namespace) -> int:
         "draft": bool(published.get("isDraft")), "branch": branch, "base": base, "head": head,
         "candidate": run_record["candidate"], "verdict": run_record["verdict"],
         "evidence_branch": evidence_branch, "evidence_commit": evidence_commit,
-        "evidence": [{"id": i["id"], "kind": i["kind"], "claim": i["claim"]} for i in items], "problems": problems,
+        "evidence": [{"id": i["id"], "kind": i["kind"], "claim": i["claim"], "journey": i.get("journey")} for i in items],
+        "reversibility": report.get("reversibility"), "risk": [r.get("id") for r in report.get("risk") or []], "problems": problems,
     }
     write_json(root / RUN_DIR / "result.json", result)
+    record(root, "publish", **{k: result[k] for k in ("action", "url", "number", "draft", "branch", "base", "candidate", "verdict", "reversibility", "risk", "problems")},
+           evidence_kinds=sorted({i["kind"] for i in items}), journeys=journeys)
     print(f"{action}: {result['url']}{' (draft)' if result['draft'] else ''}")
     if problems:
         raise Blocked("the pull request exists but did not pass its post-check: " + "; ".join(problems))
@@ -460,6 +539,7 @@ def main() -> int:
     evidence.add_argument("--conditions", help="environment, fixture, viewport, and similar")
     evidence.add_argument("--before", help="screenshot of the same state on the base, for a before and after pair")
     evidence.add_argument("--preview", help="image or GIF shown inline for a video")
+    evidence.add_argument("--journey", help="the named journey from the feature map that the product driver ran to produce this")
     evidence.set_defaults(run=cmd_evidence)
 
     open_pr = sub.add_parser("open", parents=[common], help="push, upload evidence, open or update the pull request")
@@ -467,6 +547,7 @@ def main() -> int:
     open_pr.add_argument("--base", help="target branch (default: the repository's default branch)")
     open_pr.add_argument("--draft", action="store_true")
     open_pr.add_argument("--no-visual", help="why this change cannot be shown in a screenshot or video")
+    open_pr.add_argument("--no-journey", help="in a project with a product driver: why no journey covers this change")
     open_pr.add_argument("--dry-run", action="store_true", help="validate and render the description without pushing")
     open_pr.set_defaults(run=cmd_open)
 

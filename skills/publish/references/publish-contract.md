@@ -44,14 +44,19 @@ It exists for a caller, usually a human, who has decided that an early draft wit
   "evidence_branch": "orchestrate-evidence/zoom-to",
   "evidence_commit": "77b0...",
   "evidence": [
-    {"id": 1, "kind": "screenshot", "claim": "Publishing zoom 30 results in render state zoom 22"}
+    {"id": 1, "kind": "screenshot", "claim": "Publishing zoom 30 results in render state zoom 22", "journey": "zoom-to-level"}
   ],
+  "reversibility": "two-way",
+  "risk": [],
   "problems": []
 }
 ```
 
 - `action` is `opened` or `updated`.
 - `problems` is empty when the post-check passed. A nonempty list means the pull request exists but is not what was intended; the command exits 3.
+- `reversibility` and `risk` repeat what the verify report recorded; a one-way change or a touched risk surface puts a merge-danger line at the top of the description.
+
+Each `open` also appends a `publish` event to `.orchestrate/history/events.jsonl`.
 
 ## What publish does to the repository
 

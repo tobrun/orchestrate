@@ -1,0 +1,25 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-retro-positive-recurring",
+  "prompt": "We keep getting the same review findings on every pull request in this project. Look at what has gone wrong over the last few weeks and tell me what we should change so it stops happening.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish",
+    "retro"
+  ],
+  "expected": {
+    "select": [
+      "retro"
+    ],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

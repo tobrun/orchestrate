@@ -76,13 +76,73 @@ A good slice leaves the project working on its own, delivers something observabl
 | Depends on | Earlier slices that must exist first, or `none` |
 | Decisions | The decisions this slice implements, or `none` |
 | Size | Estimated changed lines, for example `~250` |
+| Reversibility | `two-way` when reverting the pull request restores the previous state, `one-way` when something cannot be put back once it merged and ran |
+| Features | Only in a project with `docs/features.md`: the features from that map this slice changes, by name, or `none` |
 | Oversize reason | Only for a slice above 400 lines that cannot be split without leaving the project broken in between |
 
 Each slice also states:
 
-- Files: what it creates or changes.
+- Files: the paths it creates or changes, comma-separated on the line or one per bullet below it, path first. A directory covers everything under it. The orchestrate skill uses this list to refuse two parallel slices that touch the same file, so list what the slice really touches.
 - Acceptance: observations a person could make of the finished slice, with concrete values, such as "publishing zoom 30 results in render state zoom 22". They become the task statement for verification and the claims the pull request's evidence must show, so they are written before any code exists.
-- Evidence: what the pull request will show, such as the screen, command, or example that demonstrates the acceptance criteria.
+- Evidence: what the pull request will show, such as the screen, command, or example that demonstrates the acceptance criteria. In a project with a product driver, name the journey.
+- Undo: how the change is rolled back after it merged. For a one-way slice, what cannot be undone and what makes that acceptable.
+- Interface: required when the slice's files span more than one module. The message, type, or signature the modules will share, written out, so the pull request matches a shape that was agreed before any code existed.
+- Behavior: when the slice introduces or changes a state machine, a mermaid `stateDiagram-v2` block of the states and transitions as the user observes them. The publish skill shows the same chart to the reviewer beside the captures.
+
+### Reversibility
+
+Most changes are two-way: revert the pull request and the previous behavior is back.
+A slice is one-way when merging and running it does something a revert cannot take back: a migration that drops or rewrites stored data, a message or notification sent to real recipients, a published interface or event format that others start to depend on, a deleted resource, a key or permission change, money moved.
+
+A one-way slice must cite at least one decision that is `Decided by: human`; the check refuses it otherwise.
+Do not choose a default for an irreversible step: mark the decision `needs-input`, state the options and what each destroys, and let the developer decide.
+Where you can, split the work so the irreversible step is its own small slice at the end, after everything reversible has merged and been observed.
+The verify skill gives a one-way slice separate reviewers plus a security review whatever its size, and the publish skill puts a merge-danger line at the top of its description.
+
+### A behavior model
+
+````markdown
+Behavior:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Zooming: zoomTo(level)
+    Zooming --> Idle: frame rendered
+    Zooming --> Idle: level out of range, clamped
+```
+````
+
+Draw what a user can observe, not the implementation's internal states.
+Every transition should correspond to an acceptance criterion or be covered by one.
+
+## Challenging the acceptance criteria
+
+Acceptance criteria written by the agent that explored the code tend to describe the implementation it already has in mind.
+Before the plan is presented, one fresh subagent reads the slices alone and tries to break the criteria.
+
+`scope.py challenge` writes the slices to `.claude/plans/<slug>.slices.md` and prints the `slices_hash` and the result path.
+The brief:
+
+```text
+Read <path to the .slices.md file>. It is the list of pull requests a plan proposes, each with acceptance criteria.
+You have nothing else and need nothing else. Do not read the project.
+For every acceptance criterion, ask three questions:
+1. Is it observable? Could a person, a test, or a command see it hold or fail, without reading the code?
+2. Does it state a concrete value? "Handles large zoom" does not; "publishing zoom 30 results in render state zoom 22" does.
+3. Could it pass with the feature broken? Name the broken implementation that would still satisfy it.
+Also report a slice whose criteria, taken together, leave its title undelivered, and a slice that crosses modules without stating the interface.
+Report only real weaknesses. A criterion that survives all three questions is not a finding.
+Write <result path> in this form, and nothing else:
+{"schema": "orchestrate-scope-challenge/v1", "slices_hash": "<the hash you were given>", "independence": "subagent",
+ "findings": [{"slice": "S1", "criterion": "<quoted>", "problem": "not-observable | no-concrete-value | passes-when-broken | other", "note": "<why, and for passes-when-broken the broken implementation>"}]}
+```
+
+For each finding, do one of two things.
+Rewrite the criterion, then run `scope.py challenge` and the subagent again, because the hash covers the wording.
+Or keep the criterion and add a `response` to the finding saying why it stands; tell the developer about these when you present.
+
+The hash ignores the fields the orchestrate skill moves during implementation, so an approved plan stays challenged while its slices progress.
 
 Ways to cut work that is too large:
 
@@ -100,8 +160,9 @@ Present once, in the conversation:
 
 1. The goal, in a sentence.
 2. The two or three decisions that most deserve attention, and why those: expensive to reverse, bound for the ledger, or where your confidence is lowest.
-3. The slices, as a short list with sizes.
-4. The path to the file.
+3. The slices, as a short list with sizes, naming any that is one-way.
+4. Any criterion the challenge disputed that you kept, with your reason.
+5. The path to the file.
 
 Then wait.
 
@@ -110,7 +171,7 @@ Then wait.
 1. Rewrite the decision as the developer decided it. Set `Decided by: human` and `Status: accepted`. Move your former recommendation into the alternatives, with their reason for rejecting it if they gave one.
 2. Run `scope.py invalidate P<n>`. Decisions above stay exactly as they were. Every decision that rests on the changed one, directly or through another, becomes `invalidated`, and the slices that cite any of them are listed. An approved plan becomes a draft again.
 3. Re-evaluate the invalidated decisions in the order printed. For each, decide again given the new state above it: rewrite the recommendation if it changes, or keep it and say why it still holds. Set it back to `proposed`. The check refuses a decision that is settled while one it depends on is still invalidated, which enforces the order.
-4. Revise the slices that were listed: acceptance, files, sizes, and order may all have moved.
+4. Revise the slices that were listed: acceptance, files, sizes, and order may all have moved. Changed wording needs a new challenge.
 5. Report only what changed, as a short list: "P3 changed as you said; P4 now recommends X instead of Y because of it; P5 is unaffected; S2 grew by about 80 lines."
 
 Do not reopen decisions above the change, and do not use a change as an occasion to revisit unrelated ones.

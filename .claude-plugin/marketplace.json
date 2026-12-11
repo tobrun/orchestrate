@@ -8,7 +8,7 @@
     {
       "name": "orchestrate",
       "source": "./",
-      "description": "Agentic orchestration: scaffold a project, then research, plan, implement, verify, and publish work as small pull requests"
+      "description": "Agentic orchestration: scaffold a project, then research, plan, implement, verify, and publish work as small pull requests, and learn from each run"
     }
   ]
 }

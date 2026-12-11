@@ -17,7 +17,8 @@ Any other result, including a missing tool, means not scaffolded.
 A skill that requires scaffold stops in that case and tells the user to run the scaffold skill first.
 
 `status` does not trust the marker alone.
-It revalidates the ledger, the discovery record, the contract, the verification plan, and the AGENTS.md block, so a project that drifted after scaffolding reports the drift.
+It revalidates the ledger, the discovery record, the contract, the verification plan, the feature map, and the AGENTS.md block, so a project that drifted after scaffolding reports the drift.
+It also compares the vendored tool with the hash the marker recorded, so a copy that was edited after scaffolding is reported instead of trusted.
 It does not rerun the verify command; run the command from the marker when you need current evidence.
 
 ## Marker format
@@ -25,7 +26,7 @@ It does not rerun the verify command; run the command from the marker when you n
 ```json
 {
   "schema": "orchestrate-scaffold/v1",
-  "skill_version": "0.1.0",
+  "skill_version": "0.2.0",
   "mode": "greenfield",
   "completed_on": "2026-12-11",
   "paths": {
@@ -35,17 +36,25 @@ It does not rerun the verify command; run the command from the marker when you n
     "architecture_doc": "docs/architecture.md",
     "verification_plan": "docs/verification.md",
     "agents": "AGENTS.md",
-    "tool": ".orchestrate/scaffold.py"
+    "tool": ".orchestrate/scaffold.py",
+    "features": "docs/features.md"
   },
   "commands": {
     "boundaries": "make boundaries",
     "boundaries_self_test": "make boundaries-self-test",
-    "verify": "make verify"
-  }
+    "invariants": "make invariants",
+    "verify": "make verify",
+    "driver": "npm run drive --"
+  },
+  "tool_sha256": "5d0c..."
 }
 ```
 
 Read `commands.verify` to learn how to verify a change in this project.
+`commands.invariants` is present only when the contract declares invariants, and `commands.driver` only when the project has a product driver; without one the marker carries `no_driver_reason` instead.
+Run a journey with `<commands.driver> <journey>`; the journeys are listed in `docs/features.md`.
+`tool_sha256` is the hash of `.orchestrate/scaffold.py` as installed.
+A marker written by an older version has none of these keys and stays valid.
 Read `skill_version` to detect a project scaffolded by an older version of the conventions.
 
 ## Rules

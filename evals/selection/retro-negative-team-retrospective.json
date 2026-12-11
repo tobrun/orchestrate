@@ -1,0 +1,24 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-retro-negative-team-retrospective",
+  "prompt": "Write me an agenda for our team's sprint retrospective meeting on Friday.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish",
+    "retro"
+  ],
+  "expected": {
+    "select": [],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish",
+      "retro"
+    ]
+  }
+}

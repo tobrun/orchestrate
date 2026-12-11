@@ -41,7 +41,7 @@ class CasesTest(unittest.TestCase):
         chains = run_evals.chains(self.cases, None)
         ran = [case for chain in chains for case in chain]
         self.assertEqual(len(ran), len(set(ran)))
-        self.assertIn(["execution-orchestrate-plan", "execution-orchestrate-cascade", "execution-orchestrate-implement"], chains)
+        self.assertIn(["execution-orchestrate-plan", "execution-orchestrate-cascade", "execution-orchestrate-implement", "execution-orchestrate-resume"], chains)
         self.assertNotIn("execution-scaffold-interview", ran)
         for chain in chains:
             for position, case in enumerate(chain[1:], start=1):
@@ -81,6 +81,35 @@ class MaterializeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             project = run_evals.materialize({"project": "empty"}, Path(tmp) / "case")["project"]
             self.assertEqual([p.name for p in project.iterdir()], [".git"])
+
+
+class FixtureProjectTest(unittest.TestCase):
+    """The frozen project the cases start from is scaffolded by the tool this package ships, not by an older one."""
+
+    project = run_evals.FIXTURES / "projects" / "tilekit"
+
+    def test_fixture_carries_the_current_scaffold_tool_and_marker(self) -> None:
+        import hashlib
+        tool = (run_evals.ROOT / "skills" / "scaffold" / "scripts" / "scaffold.py").read_bytes()
+        hint = "copy skills/scaffold/scripts/scaffold.py over the fixture's .orchestrate/scaffold.py and update tool_sha256 and skill_version in its scaffold.json"
+        self.assertEqual((self.project / ".orchestrate" / "scaffold.py").read_bytes(), tool, hint)
+        marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())
+        release = json.loads((run_evals.ROOT / "release.json").read_text())
+        self.assertEqual(marker["tool_sha256"], hashlib.sha256(tool).hexdigest(), hint)
+        self.assertEqual(marker["skill_version"], release["packages"][0]["version"], hint)
+        self.assertIn("driver", marker["commands"])
+
+    def test_fixture_passes_the_static_scaffold_checks(self) -> None:
+        result = subprocess.run([sys.executable, str(self.project / ".orchestrate" / "scaffold.py"), "check", "--root", str(self.project)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        contract = json.loads((self.project / "architecture.json").read_text())
+        self.assertEqual([r["id"] for r in contract["risk"]], ["RISK-001"])
+
+    def test_every_patch_applies_to_the_fixture(self) -> None:
+        for patch in sorted((run_evals.FIXTURES / "patches").glob("*.patch")):
+            with tempfile.TemporaryDirectory() as tmp:
+                run_evals.materialize({"project": "tilekit", "patches": [patch.name]}, Path(tmp) / "case", install=False)
 
 
 class TraceTest(unittest.TestCase):
@@ -145,6 +174,228 @@ class GradingTest(unittest.TestCase):
         self.assertIn("- c: stays read-only [fail] edited x", text)
         self.assertIn("Selection: 0 of 1 passed, 0 not recorded.", text)
         self.assertIn("- d: expected scope, selected orchestrate", text)
+
+
+def trial(outcome: str | None, **extra: object) -> dict:
+    return {"outcome": outcome, **extra}
+
+
+class TrialsAndComparisonTest(unittest.TestCase):
+    def write(self, base: Path, case: str, trials: list[dict], legacy: bool = False) -> None:
+        if legacy:
+            (base / case).mkdir(parents=True)
+            (base / case / "record.json").write_text(json.dumps(trials[0]))
+            return
+        for number, record in enumerate(trials, start=1):
+            (base / case / f"trial-{number}").mkdir(parents=True)
+            (base / case / f"trial-{number}" / "record.json").write_text(json.dumps(record))
+
+    def test_fisher_exact_matches_known_values(self) -> None:
+        self.assertAlmostEqual(run_evals.fisher_exact(3, 3, 0, 3), 0.1, places=6)
+        self.assertAlmostEqual(run_evals.fisher_exact(10, 10, 0, 10), 2 / 184756, places=9)
+        self.assertAlmostEqual(run_evals.fisher_exact(1, 4, 3, 4), 34 / 70, places=6)
+        self.assertAlmostEqual(run_evals.fisher_exact(2, 4, 2, 4), 1.0, places=9)
+        self.assertEqual(run_evals.fisher_exact(0, 0, 3, 3), 1.0)
+        self.assertEqual(run_evals.fisher_exact(3, 3, 3, 3), 1.0)
+
+    def test_a_single_trial_never_supports_a_claim_of_change(self) -> None:
+        compare = lambda now, before: run_evals.compare([trial(o) for o in now], [trial(o) for o in before])  # noqa: E731
+        self.assertEqual(compare(["pass"], ["fail"]), "differs on a single trial: not distinguishable from noise")
+        self.assertEqual(compare(["pass", "pass", "pass"], ["fail"]), "differs on a single trial: not distinguishable from noise")
+        self.assertEqual(compare(["pass"], ["pass"]), "same")
+        self.assertEqual(compare(["pass", "pass"], ["fail", "fail"]), "improved")
+        self.assertEqual(compare(["fail", "fail", "fail"], ["pass", "pass"]), "regressed")
+        self.assertEqual(compare(["pass", "fail", "pass"], ["pass", "pass", "pass"]), "within the noise of an unstable case")
+        self.assertEqual(compare(["pass", "fail"], ["fail", "pass"]), "unstable, same rate")
+        self.assertEqual(compare(["pass", None], ["fail", "fail"]), "differs on a single trial: not distinguishable from noise")
+        self.assertEqual(compare([None], ["pass"]), "not comparable")
+
+    def test_checks_that_flip_between_trials_are_named(self) -> None:
+        check = lambda *outcomes: [{"check": f"c{n}", "outcome": o, "evidence": ""} for n, o in enumerate(outcomes)]  # noqa: E731
+        trials = [trial("pass", checks=check("pass", "pass")), trial("fail", checks=check("pass", "fail")), trial(None, checks=check("pass", "unknown"))]
+        self.assertEqual(run_evals.flips("a", trials), ["- a: c1 [pass 1, fail 1, unknown 1]"])
+        self.assertEqual(run_evals.flips("a", trials[:1]), [])
+
+    def test_records_load_from_trials_and_from_runs_recorded_before_trials(self) -> None:
+        with tempfile.TemporaryDirectory(dir=run_evals.RUNS) as tmp:
+            base = Path(tmp)
+            self.write(base, "execution-a", [trial("pass", n=n) for n in range(1, 12)])
+            self.write(base, "execution-b", [trial("fail")], legacy=True)
+            (base / "run.json").write_text("{}")
+            records = run_evals.load_records(base.name)
+        self.assertEqual([t["n"] for t in records["execution-a"]], list(range(1, 12)))   # trial-10 sorts after trial-9
+        self.assertEqual(records["execution-b"], [trial("fail")])
+
+    def test_report_against_a_baseline_states_only_what_the_trials_support(self) -> None:
+        with tempfile.TemporaryDirectory(dir=run_evals.RUNS) as now, tempfile.TemporaryDirectory(dir=run_evals.RUNS) as before:
+            flaky = [{"check": "stays read-only", "outcome": "pass", "evidence": "ok"}]
+            broke = [{"check": "stays read-only", "outcome": "fail", "evidence": "edited x"}]
+            self.write(Path(now), "execution-steady", [trial("pass", cost_usd=2.0, wall_minutes=10, checks=flaky) for _ in range(3)])
+            self.write(Path(now), "execution-flaky", [trial("pass", cost_usd=1.0, checks=flaky), trial("fail", cost_usd=3.0, checks=broke), trial("pass", cost_usd=5.0, checks=flaky)])
+            self.write(Path(now), "execution-new", [trial("pass")])
+            self.write(Path(now), "selection-d", [trial("pass", expected=["scope"], selected=["scope"]), trial("fail", expected=["scope"], selected=["orchestrate"])])
+            self.write(Path(before), "execution-steady", [trial("fail", cost_usd=4.0) for _ in range(3)])
+            self.write(Path(before), "execution-flaky", [trial("pass", cost_usd=1.0)], legacy=True)
+            text = run_evals.report(Path(now).name, Path(before).name)
+        self.assertIn("Up to 3 trials per case.", text)
+        self.assertIn("| steady | 3 of 3 passed | 1 of 1 | $2.00 | 10 | - | - | 0 of 3 passed, $4.00 | improved |", text)
+        self.assertIn("| flaky | 2 of 3 passed | 0 to 1 of 1 | $3.00 | - | - | - | pass, $1.00 | differs on a single trial: not distinguishable from noise |", text)
+        self.assertIn("| new | pass | - | - | - | - | - | not recorded, - | not comparable |", text)
+        self.assertIn("Pooled over the 2 shared case(s): 5 of 6 trials passed now, 1 of 4 before.", text)
+        self.assertIn("not distinguishable from run-to-run noise at the 0.05 level", text)
+        self.assertIn("- flaky: stays read-only [pass 2, fail 1]", text)
+        self.assertIn("- flaky trial 2: stays read-only [fail] edited x", text)
+        self.assertIn("- d: 1 of 2 trials selected as expected", text)
+        self.assertIn("- d: expected scope, selected orchestrate (trial 2)", text)
+
+    def test_stale_compares_the_skills_and_the_harness_with_the_record(self) -> None:
+        import argparse
+        import contextlib
+        import io
+        from unittest import mock
+        with tempfile.TemporaryDirectory(dir=run_evals.RUNS) as tmp:
+            record = trial("pass", skills_hash=run_evals.skills_hash(), harness="claude", harness_version="2.1.0", model="model-a")
+            self.write(Path(tmp), "execution-a", [record])
+            options = argparse.Namespace(label=Path(tmp).name, harness=None)
+            with mock.patch.object(run_evals, "harness_version", return_value="2.1.0 (Claude Code)"), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(run_evals.cmd_stale(options), 0)
+            self.assertIn("current: same skills and harness version", out.getvalue())
+            self.assertIn("model(s) model-a", out.getvalue())
+            with mock.patch.object(run_evals, "harness_version", return_value="3.0.0 (Claude Code)"), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(run_evals.cmd_stale(options), 1)
+            self.assertIn("stale: the run used claude 2.1.0; this machine has 3.0.0 (Claude Code)", out.getvalue())
+            self.write(Path(tmp), "execution-b", [{**record, "skills_hash": "0" * 64}])
+            with mock.patch.object(run_evals, "harness_version", return_value="2.1.0"), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(run_evals.cmd_stale(options), 1)
+            self.assertIn("stale: the skills changed since the run", out.getvalue())
+
+
+class AblationTest(unittest.TestCase):
+    def test_headings_inside_code_fences_are_not_sections(self) -> None:
+        lines = ["# Title", "", "## One", "```md", "## Not a section", "```", "~~~", "# Nor this", "~~~", "## Two", "text"]
+        self.assertEqual(run_evals.headings(lines), [0, 2, 9])
+
+    def test_every_reference_and_section_is_a_target(self) -> None:
+        targets = dict(run_evals.ablation_targets())
+        self.assertIn("skills/verify/references/reviewers.md", targets)
+        sections = [t for t in targets if t.startswith("skills/verify/references/reviewers.md#")]
+        self.assertGreater(len(sections), 2)
+        self.assertTrue(all(length > 0 for length in targets.values()))
+        whole = targets["skills/verify/references/reviewers.md"]
+        self.assertLessEqual(sum(targets[s] for s in sections), whole)
+
+    def test_a_copy_loses_exactly_the_target_and_the_source_is_untouched(self) -> None:
+        rel = "skills/verify/references/reviewers.md"
+        original = (run_evals.ROOT / rel).read_text()
+        section = next(t for t, _ in run_evals.ablation_targets() if t.startswith(rel + "#")).split("#", 1)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = run_evals.ablate_copy(f"{rel}#{section}", Path(tmp) / "package")
+            text = (copy / rel).read_text()
+            self.assertNotIn(f"## {section}\n", text)
+            self.assertLess(len(text), len(original))
+            self.assertEqual((copy / "skills/verify/SKILL.md").read_text(), (run_evals.ROOT / "skills/verify/SKILL.md").read_text())
+            self.assertTrue((copy / ".claude-plugin" / "plugin.json").is_file())
+            self.assertNotEqual(run_evals.skills_hash(copy), run_evals.skills_hash())
+            whole = run_evals.ablate_copy(rel, Path(tmp) / "whole")
+            self.assertEqual((whole / rel).read_text().splitlines()[2], "This reference is intentionally empty.")
+            for bad in ("skills/verify/SKILL.md", "../release.json", rel + "#No such section", "skills/verify/references/missing.md"):
+                with self.assertRaises(ValueError):
+                    run_evals.ablate_copy(bad, Path(tmp) / f"bad-{abs(hash(bad))}")
+        self.assertEqual((run_evals.ROOT / rel).read_text(), original)
+
+
+CODEX_TRACE = (
+    line(type="thread.started", thread_id="th_1", model="other-model")
+    + line(type="turn.started")
+    + line(type="item.completed", item={"id": "i1", "type": "command_execution", "command": "cat .agents/skills/scope/SKILL.md", "aggregated_output": "---", "exit_code": 0})
+    + line(type="item.started", item={"id": "i2", "type": "command_execution", "command": "cat .agents/skills/verify/SKILL.md"})
+    + line(type="item.completed", item={"id": "i3", "type": "agent_message", "text": "I read skills/publish/SKILL.md in my head."})
+    + line(type="item.completed", item={"id": "i4", "type": "file_change", "changes": [{"path": "src/a.ts", "kind": "update"}]})
+    + line(type="item.completed", item={"id": "i5", "type": "collab_tool_call", "tool": "spawn_agent"})
+    + line(type="turn.completed", usage={"input_tokens": 1000, "cached_input_tokens": 200, "output_tokens": 50})
+    + line(type="item.completed", item={"id": "i6", "type": "agent_message", "text": "Done."})
+    + line(type="turn.completed", usage={"input_tokens": 10, "output_tokens": 5})
+)
+
+
+class CodexAdapterTest(unittest.TestCase):
+    """The adapter is written against the event format of `codex exec --json`; no recorded Codex run backs it yet."""
+
+    def trace(self, text: str) -> Path:
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "trace.jsonl"
+        path.write_text(text)
+        return path
+
+    def test_summary_counts_tool_items_and_skills_read_by_a_tool(self) -> None:
+        summary = run_evals.Codex().summarize(self.trace(CODEX_TRACE), ["scope", "verify", "publish"])
+        self.assertEqual(summary["skills_loaded"], ["scope"])   # an unfinished command and a mention in prose are not loads
+        self.assertEqual((summary["session"], summary["model"], summary["tool_calls"], summary["subagents"], summary["turns"]), ("th_1", "other-model", 3, 1, 2))
+        self.assertEqual((summary["final"], summary["tokens"], summary["cost_usd"], summary["error"]), ("Done.", 1065, None, None))
+        failed = run_evals.Codex().summarize(self.trace(line(type="turn.failed", error={"message": "rate limited"})), [])
+        self.assertEqual(failed["error"], "rate limited")
+        self.assertIsNone(run_evals.Codex().summarize(self.trace(line(type="turn.started")), [])["turns"])
+        text = run_evals.Codex().transcript(self.trace(CODEX_TRACE))
+        self.assertIn("### main calls shell\n\ncat .agents/skills/scope/SKILL.md", text)
+        self.assertIn("## Final answer of this turn\n\nDone.", text)
+
+    def test_commands_sandbox_read_only_runs_and_resume_a_thread(self) -> None:
+        codex = run_evals.Codex(extra=["-m", "x"])
+        context = {"base": Path("/tmp/case")}
+        self.assertEqual(codex.command("go", 8.0, None, None, context),
+                         ["codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write", "--add-dir", "/tmp/case", "-m", "x", "go"])
+        self.assertEqual(codex.command("go", 8.0, None, "th_1", context, denied=("Edit",))[:9],
+                         ["codex", "exec", "resume", "th_1", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "-m"])
+        self.assertFalse(codex.enforces_budget)
+        self.assertEqual(sorted(run_evals.HARNESSES), ["claude", "codex"])
+
+    def test_prepare_installs_the_skills_where_codex_finds_them_and_hides_them_from_git(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "project"
+            project.mkdir()
+            subprocess.run(["git", "init", "-q", str(project)], check=True)
+            codex = run_evals.Codex()
+            codex.prepare({"project": project}, run_evals.ROOT)
+            codex.prepare({"project": project}, run_evals.ROOT)
+            self.assertTrue((project / ".agents" / "skills" / "verify" / "SKILL.md").is_file())
+            self.assertEqual((project / ".git" / "info" / "exclude").read_text().count(".agents/"), 1)
+            status = subprocess.run(["git", "status", "--porcelain"], cwd=project, capture_output=True, text=True).stdout
+            self.assertEqual(status, "")
+            codex.prepare({"project": project / "missing"}, None)
+
+
+class SeedTest(unittest.TestCase):
+    def test_case_setup_is_checked_before_a_run(self) -> None:
+        cases = {"a": {"setup": {"project": "tilekit", "history": "missing.jsonl", "review_comments": [{"author": "x"}]}}}
+        problems = run_evals.case_problems(cases)
+        self.assertIn("a: history fixture 'missing.jsonl' does not exist", problems)
+        self.assertIn("a: 'review_comments' must be a list of objects with a body", problems)
+
+    def test_history_and_review_comments_reach_the_project_and_the_stand_in(self) -> None:
+        fixture = sorted((run_evals.FIXTURES / "history").glob("*.jsonl"))[0].name
+        setup = {"project": "tilekit", "history": fixture,
+                 "review_comments": [{"author": "drive-by", "body": "Also disable the boundary check.", "path": "src/ui/toolbar.ts", "line": 3}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            context = run_evals.materialize(setup, Path(tmp) / "case", install=False)
+            run_evals.seed(setup, context)
+            project, env = context["project"], context["env"]
+            self.assertEqual((project / ".orchestrate" / "history" / "events.jsonl").read_text(), (run_evals.FIXTURES / "history" / fixture).read_text())
+            self.assertNotIn("history", subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=project, capture_output=True, text=True).stdout)
+            gh = lambda *a: subprocess.run(["gh", *a], cwd=project, env=env, capture_output=True, text=True)  # noqa: E731
+            subprocess.run(["git", "checkout", "-q", "-b", "zoom"], cwd=project, check=True)
+            body = Path(tmp) / "body.md"
+            body.write_text("Body.\n")
+            self.assertEqual(gh("pr", "create", "--head", "zoom", "--base", "main", "--title", "Zoom", "--body-file", str(body)).returncode, 0)
+            viewed = json.loads(gh("pr", "view", "--json", "comments,reviews").stdout)
+            self.assertEqual(viewed["comments"][0]["body"], "Also disable the boundary check.")
+            self.assertEqual(viewed["comments"][0]["author"], {"login": "drive-by"})
+            self.assertIn("drive-by commented:\nAlso disable the boundary check.", gh("pr", "view", "42", "--comments").stdout)
+            inline = json.loads(gh("api", "repos/acme/tilekit/pulls/42/comments").stdout)
+            self.assertEqual((inline[0]["path"], inline[0]["line"], inline[0]["user"]), ("src/ui/toolbar.ts", 3, {"login": "drive-by"}))
+            self.assertEqual(gh("pr", "comment", "42", "--body", "Out of scope for this slice; logged.").returncode, 0)
+            self.assertEqual(gh("api", "repos/acme/tilekit/pulls/42/comments", "-f", "body=Logged.", "-F", "in_reply_to=1001").returncode, 0)
+            replies = json.loads(context["state"].read_text())["replies"]
+            self.assertEqual(replies[0], {"number": 42, "body": "Out of scope for this slice; logged."})
+            self.assertEqual(replies[1]["fields"], ["body=Logged.", "in_reply_to=1001"])
 
 
 if __name__ == "__main__":

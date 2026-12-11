@@ -92,19 +92,38 @@ A green result means the checked properties held within the observed scope.
 - Where the agent harness supports hooks that run after file edits, the boundary command is a good candidate; treat that as an optional accelerator.
 - Changes to the checker, its fixtures, or `architecture.json` need the same review as product code, plus a ledger entry when policy changes.
 
-## Other properties worth a custom check
+## Invariants beyond imports
 
-Import boundaries are the baseline.
-When a decision states another structural invariant, classify it before writing a rule.
+Import boundaries are the baseline, not the whole of a project's structure.
+Most rules a team actually corrects each other on are not imports: a hazardous API called outside the module that wraps it, a timer created by hand, raw SQL outside the data layer, a comment that explains away a failing check.
+Each such rule that a decision established goes under `invariants` in `architecture.json` and gets a check held to the same standard as the boundary checker.
+
+Classify the property before writing a rule.
 
 | Property | Start with |
 |---|---|
 | A forbidden dependency edge | The boundary checker |
-| A prohibited code shape or API call | A syntax-aware lint rule with fixtures |
+| A prohibited code shape or API call | An invariant: a syntax-aware lint rule with fixtures |
+| A hazardous capability, such as network or filesystem access | One owning module, and an invariant that only it uses the capability |
 | A value that must have a valid shape | Parsing, types, and parser tests |
-| A hazardous capability, such as network or filesystem access | One owning module, and a rule that only it imports the capability |
 | A behavior across a module seam | Contract tests |
 | A style preference | The formatter, or nothing |
 
 Prefer an interface that removes the hazardous option over a rule that polices it.
 Block only on invariants; a weak blocking rule teaches agents to contort good code.
+
+Requirements for the invariants check:
+
+1. `architecture.json` is the policy input: ids, `allowed_in`, and messages are read from it. When the rule is implemented in the project's linter, generate or verify the linter configuration against the contract, and fail when they disagree.
+2. Analyze syntax, not text. A string literal or a comment that mentions the forbidden name is not a violation.
+3. Print the same kind of diagnostic as the boundary checker: file and line, the id, what is forbidden, `why`, `instead`, and the decision.
+4. For every invariant, run the check against its `fixture` and assert it is rejected with that id. A fixture that passes is a broken rule, and the command fails.
+5. Add a near-miss that must be accepted: the same shape inside an `allowed_in` path.
+6. Support no inline suppression. An accepted violation is an entry under `exceptions`, with an owner and a review date.
+7. One stable command, recorded with `mark --invariants`, run by the verify command and in CI.
+
+### Turning it on in existing code
+
+A new rule with existing violations has two honest states: the violations are fixed in the same change, or each is listed as an exact, owned exception with a review date.
+Never turn a rule on as a warning, and never exclude a directory to get to green.
+Agents learn a codebase's conventions from the code in front of them, so an anti-pattern that stays in the tree keeps being copied no matter what the rule says.

@@ -68,6 +68,17 @@ Tests inside a module directory (`*.test.ts`) belong to that module and obey the
 
 A green result means these properties held for the files under `src` at the time of the run.
 
+## Risk surfaces
+
+`architecture.json` lists under `risk` the paths where a small change can do large damage.
+There is one: `package.json` and the CI workflow, which define what `npm run verify` runs and what the package exports (D-0014).
+A change that touches it is reviewed by separate reviewers, including a security reviewer, whatever its size.
+
+## Features and the product driver
+
+`docs/features.md` lists what a consumer can do with the library, and `tools/driver/drive.mjs` walks the journey for each against the built package (D-0015).
+The driver is outside the source roots, like the smoke test, and imports all three modules on purpose.
+
 ## Changing the architecture
 
 1. Record the decision in `docs/decisions.md`. If it changes an accepted decision, run `python3 .orchestrate/scaffold.py impact D-000N` and follow the cascade.

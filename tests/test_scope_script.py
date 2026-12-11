@@ -25,8 +25,13 @@ def decision(number: int, depends: str = "none", status: str = "proposed", ledge
     return f"### P{number}: Decision {number}\n\n- Status: {status}\n- Depends on: {depends}\n- Decided by: agent\n- Ledger: {ledger}\n\n{body}\n\n"
 
 
-def slice_(number: int, depends: str = "none", decisions: str = "P1", size: str = "~120", status: str = "planned", body: str = "Acceptance:\n\n- The toolbar constant equals 1.") -> str:
-    return f"### S{number}: Slice {number}\n\n- Status: {status}\n- Depends on: {depends}\n- Decisions: {decisions}\n- Size: {size}\n\n{body}\n\n"
+def slice_(number: int, depends: str = "none", decisions: str = "P1", size: str = "~120", status: str = "planned", body: str = "Acceptance:\n\n- The toolbar constant equals 1.",
+           reversibility: str | None = "two-way", files: str | None = None, undo: str | None = "Revert the pull request.", extra: str = "") -> str:
+    files = f"src/ui/slice{number}.ts" if files is None else files
+    fields = f"- Status: {status}\n- Depends on: {depends}\n- Decisions: {decisions}\n- Size: {size}\n"
+    fields += f"- Reversibility: {reversibility}\n" if reversibility else ""
+    tail = (f"Files: {files}\n\n" if files else "") + (f"Undo: {undo}\n\n" if undo else "") + extra
+    return f"### S{number}: Slice {number}\n\n{fields}\n{body}\n\n{tail}"
 
 
 def plan(decisions: str | None = None, slices: str | None = None, status: str = "draft") -> str:
@@ -37,8 +42,22 @@ def plan(decisions: str | None = None, slices: str | None = None, status: str = 
             f"## Decisions\n\n{decisions}## Slices\n\n{slices}## Out of scope\n\nNothing.\n")
 
 
+def write_challenge(plan_file: Path, findings: list | None = None, **extra) -> Path:
+    """Stands in for the fresh subagent that challenges the acceptance criteria."""
+    result = {"schema": scope.CHALLENGE_SCHEMA, "slices_hash": scope.Plan(plan_file).slices_hash(), "independence": "subagent",
+              "findings": findings or [], **extra}
+    path = plan_file.with_suffix(".challenge.json")
+    path.write_text(json.dumps(result))
+    return path
+
+
 class ScopeCase(VerifyCase):
     slug = "toolbar-constant"
+
+    def write(self, text: str) -> None:
+        """Write the plan and record a clean challenge of its slices."""
+        self.plan_file.write_text(text)
+        write_challenge(self.plan_file)
 
     def scope(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(SCRIPT), *args, "--root", str(self.project)], capture_output=True, text=True)
@@ -57,7 +76,7 @@ class ScopeCase(VerifyCase):
         self.good("start", "Toolbar constant")
         self.plan_file = self.project / ".claude" / "plans" / f"{self.slug}.md"
         if text is not None:
-            self.plan_file.write_text(text)
+            self.write(text)
         return self.plan_file
 
     def statuses(self) -> dict[str, str]:
@@ -81,6 +100,8 @@ class StartTest(ScopeCase):
         self.open_plan(plan(decision(1, status="needs-input", body="**Question:** Which?")))
         self.assertIn("the developer must answer P1", self.good("status"))
         self.plan_file.write_text(plan())
+        self.assertIn("run 'challenge'", self.good("status"))
+        self.write(plan())
         self.assertIn("wait for the developer's approval", self.good("status"))
         self.good("approve")
         self.assertIn("hand the plan to the orchestrate skill", self.good("status"))
@@ -93,6 +114,7 @@ class StartTest(ScopeCase):
             self.assertEqual(run("start", "Small fix").returncode, 0)
             path = Path(tmp) / ".claude" / "plans" / "small-fix.md"
             path.write_text(plan(decisions="", slices=slice_(1, decisions="none")))
+            write_challenge(path)
             self.assertEqual(run("approve").returncode, 0, run("check").stderr)
             path.write_text(plan(decision(1, ledger="yes")))
             self.assertIn("this project has no docs/decisions.md", run("check").stderr)
@@ -126,7 +148,7 @@ class CheckTest(ScopeCase):
     def test_zero_decisions_and_justified_oversize_are_valid(self) -> None:
         self.open_plan(plan(decisions="", slices=slice_(1, decisions="none")))
         self.assertIn("ok: 0 decision(s), 1 slice(s)", self.good("check"))
-        self.plan_file.write_text(plan(slices=slice_(1, size="~900").replace("- Size: ~900", "- Size: ~900\n- Oversize reason: schema and migration cannot ship apart")))
+        self.write(plan(slices=slice_(1, size="~900").replace("- Size: ~900", "- Size: ~900\n- Oversize reason: schema and migration cannot ship apart")))
         self.good("check")
 
     def test_filled_template_is_valid(self) -> None:
@@ -135,8 +157,132 @@ class CheckTest(ScopeCase):
         text = re.sub(r"- Ledger: \{\{.*?\}\}", "- Ledger: no", text)
         text = re.sub(r"- Size: ~\{\{.*?\}\}", "- Size: ~100", text)
         text = re.sub(r"- Decisions: \{\{.*?\}\}", "- Decisions: P1", text)
-        self.plan_file.write_text(re.sub(r"\{\{.*?\}\}", "text", text))
+        text = re.sub(r"- Reversibility: \{\{.*?\}\}", "- Reversibility: two-way", text)
+        self.write(re.sub(r"\{\{.*?\}\}", "text", text))
         self.good("check")
+
+
+class SliceRulesTest(ScopeCase):
+    def check(self, text: str, needle: str) -> None:
+        self.plan_file.write_text(text)
+        self.bad(needle, "check")
+
+    def test_every_slice_names_files_reversibility_and_undo(self) -> None:
+        self.open_plan(plan())
+        self.check(plan(slices=slice_(1, files="")), "S1 names no 'Files:'")
+        self.check(plan(slices=slice_(1, reversibility=None)), "S1 needs a 'Reversibility' field of two-way or one-way")
+        self.check(plan(slices=slice_(1, reversibility="mostly")), "S1 needs a 'Reversibility' field")
+        self.check(plan(slices=slice_(1, undo=None)), "S1 has no 'Undo:' line")
+        parsed = scope.Plan(self.plan_file)
+        self.assertEqual(parsed.files(parsed.items["S1"]), ["src/ui/slice1.ts"])
+        self.plan_file.write_text(plan(slices=slice_(1, files="\n\n- `src/ui/a.ts` (new)\n- ./src/ui/b.ts\n\nNotes: none.")))
+        parsed = scope.Plan(self.plan_file)
+        self.assertEqual(parsed.files(parsed.items["S1"]), ["src/ui/a.ts", "src/ui/b.ts"])
+
+    def test_one_way_slice_needs_a_decision_the_developer_made(self) -> None:
+        self.open_plan(plan())
+        one_way = slice_(1, reversibility="one-way", undo="The dropped column cannot be restored.")
+        self.check(plan(decision(1), one_way), "S1 is one-way and cites no decision the developer made")
+        self.write(plan(decision(1).replace("- Decided by: agent", "- Decided by: human (tester)"), one_way))
+        self.good("check")
+
+    def test_a_slice_across_modules_states_the_interface_first(self) -> None:
+        self.open_plan(plan())
+        crossing = slice_(1, files="src/ui/toolbar.ts, src/bus/topics.ts")
+        self.check(plan(decision(1), crossing), "S1 crosses modules (bus, ui) and states no 'Interface:'")
+        self.write(plan(decision(1), slice_(1, files="src/ui/toolbar.ts, src/bus/topics.ts", extra="Interface: `ZoomRequested { level: number }` on the bus.\n\n")))
+        self.good("check")
+        self.write(plan(decision(1), slice_(1, files="src/ui/toolbar.ts, src/ui/index.ts, docs/architecture.md")))
+        self.good("check")
+
+    def test_slices_cite_features_once_the_project_has_a_feature_map(self) -> None:
+        self.open_plan(plan(decision(1)))
+        self.good("check")
+        (self.project / "docs" / "features.md").write_text(
+            "# Features\n\n| Feature | Journey | What the user can do |\n|---|---|---|\n| Zoom to a level | zoom-to-level | Jump to a zoom level. |\n")
+        self.good("rebaseline")
+        self.bad("S1 needs a 'Features' field", "check")
+        with_features = lambda value: plan(decision(1), slice_(1).replace("- Size: ~120\n", f"- Size: ~120\n- Features: {value}\n"))
+        self.check(with_features("Tilt the map"), "S1 cites feature 'Tilt the map', which is not in docs/features.md")
+        self.write(with_features("zoom to a level"))
+        self.good("check")
+        self.write(with_features("none"))
+        self.good("check")
+
+    def test_a_behavior_model_is_a_state_diagram(self) -> None:
+        self.open_plan(plan())
+        self.check(plan(decision(1), slice_(1, extra="Behavior:\n\nIt opens, then closes.\n\n")), "S1 has 'Behavior:' without a ```mermaid stateDiagram block")
+        diagram = "Behavior:\n\n```mermaid\nstateDiagram-v2\n  [*] --> Closed\n  Closed --> Open: click\n```\n\n"
+        self.write(plan(decision(1), slice_(1, extra=diagram)))
+        self.good("check")
+
+
+class ChallengeTest(ScopeCase):
+    def test_approval_waits_for_a_challenge_of_the_current_slices(self) -> None:
+        self.good("start", "Toolbar constant")
+        self.plan_file = self.project / ".claude" / "plans" / f"{self.slug}.md"
+        self.plan_file.write_text(plan())
+        self.bad("the acceptance criteria have not been challenged", "check")
+        self.bad("the acceptance criteria have not been challenged", "approve")
+        out = self.good("challenge")
+        extract = self.plan_file.with_suffix(".slices.md")
+        self.assertIn("slices: .claude/plans/toolbar-constant.slices.md", out)
+        self.assertIn(f"slices_hash: {scope.Plan(self.plan_file).slices_hash()}", out)
+        self.assertIn("result: .claude/plans/toolbar-constant.challenge.json", out)
+        text = extract.read_text()
+        self.assertIn("- The toolbar constant equals 1.", text)
+        self.assertNotIn("Recommendation", text)   # the challenger sees the slices, not the reasoning behind them
+        self.assertNotIn("- Status:", text)
+        self.assertEqual(self.git("status", "--porcelain").strip(), "")
+        write_challenge(self.plan_file)
+        self.good("check")
+        self.plan_file.write_text(plan().replace("equals 1.", "equals 2."))
+        self.bad("the slices changed since their criteria were challenged", "approve")
+
+    def test_implementation_progress_does_not_reopen_the_challenge(self) -> None:
+        self.open_plan(plan())
+        before = scope.Plan(self.plan_file).slices_hash()
+        self.good("approve")
+        text = self.plan_file.read_text().replace("- Status: planned", "- Status: published\n- Branch: toolbar\n- PR: https://example.invalid/pull/1", 1)
+        self.plan_file.write_text(text)
+        self.assertEqual(scope.Plan(self.plan_file).slices_hash(), before)
+        self.good("check")
+
+    def test_every_finding_is_answered_before_approval(self) -> None:
+        self.open_plan(plan())
+        finding = {"slice": "S1", "criterion": "The toolbar constant equals 1.", "problem": scope.CHALLENGE_PROBLEMS[0], "note": "Passes with a hard-coded export."}
+        write_challenge(self.plan_file, [finding])
+        self.bad("findings[0] on S1 is unanswered", "approve")
+        write_challenge(self.plan_file, [{**finding, "response": "Stands: the constant is the whole feature in this slice."}])
+        self.good("approve")
+
+    def test_malformed_results_never_count(self) -> None:
+        self.open_plan(plan())
+        path = self.plan_file.with_suffix(".challenge.json")
+        path.write_text("{")
+        self.bad("is not valid JSON", "check")
+        path.write_text(json.dumps({"schema": "other/v1"}))
+        self.bad(f"must be an object with schema '{scope.CHALLENGE_SCHEMA}'", "check")
+        write_challenge(self.plan_file, independence="me")
+        self.bad("independence must be one of", "check")
+        write_challenge(self.plan_file, [{"slice": "S9", "criterion": "", "problem": "vague", "note": "n", "response": "r"}])
+        result = self.scope("check")
+        for needle in ("findings[0].slice must name a slice in this plan", "findings[0].problem must be one of", "findings[0].criterion is required"):
+            self.assertIn(needle, result.stderr)
+        data = json.loads(path.read_text())
+        data["findings"] = None
+        path.write_text(json.dumps(data))
+        self.bad("findings must be a list", "check")
+
+    def test_approval_and_changes_are_recorded_in_the_history(self) -> None:
+        self.open_plan(plan())
+        self.good("approve")
+        self.good("invalidate", "P2")
+        history = self.project / ".orchestrate" / "history" / "events.jsonl"
+        events = [json.loads(line) for line in history.read_text().splitlines()]
+        self.assertEqual([e["event"] for e in events], ["plan-approved", "plan-invalidated"])
+        self.assertEqual({e["tool"] for e in events}, {"scope"})
+        self.assertEqual(events[0]["plan"], self.slug)
 
 
 class ReadOnlyTest(ScopeCase):
@@ -173,7 +319,7 @@ class CascadeAndApprovalTest(ScopeCase):
     def test_sidecar_is_not_a_file_a_linter_would_pick_up(self) -> None:
         self.open_plan(plan())
         names = sorted(p.name for p in self.plan_file.parent.iterdir())
-        self.assertEqual(names, [".current", ".gitignore", "toolbar-constant.baseline", "toolbar-constant.md"])
+        self.assertEqual(names, [".current", ".gitignore", "toolbar-constant.baseline", "toolbar-constant.challenge.json", "toolbar-constant.md"])
 
     def test_read_only_rule_ends_at_approval(self) -> None:
         self.open_plan(plan())

@@ -3,8 +3,8 @@ name: scaffold
 description: >-
   Set up a software project under the orchestrate conventions, starting with an in-depth discovery interview
   that surfaces blind spots and edge cases, then producing a decision ledger at docs/decisions.md,
-  a module architecture contract enforced by a custom static boundary checker,
-  a verification plan, an AGENTS.md that teaches those rules, and a marker that other skills check.
+  a module architecture contract enforced by a custom static boundary checker, project invariants and risk surfaces,
+  a product driver with a feature map, a verification plan, an AGENTS.md that points to those rules, and a marker that other skills check.
   Use when the user asks to scaffold, bootstrap, or initialize a new (greenfield) project,
   to adopt these conventions in an existing (brownfield) project,
   or when another skill reports that the project has not been scaffolded.
@@ -12,7 +12,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git on the machine and in the project's CI. The boundary checker is built in the project's own toolchain."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Scaffold
@@ -105,6 +105,12 @@ Write `architecture.json` at the project root and `docs/architecture.md` beside 
 The JSON file is the only list of allowed dependencies.
 The Markdown file explains why the modules exist and links each boundary to its decision.
 
+The contract also carries three lists that discovery already produced the content for:
+
+- `risk`: the paths where a small change can do large or irreversible damage, taken from the trust boundaries, hazardous capabilities, and data lifecycle settled in discovery: migrations, authentication and authorization, payments, deletion of stored data, outbound messages. The verify skill gives any change that touches one a full review with a security reviewer, however small.
+- `invariants`: forbidden code shapes other than imports, each with where it is allowed, the root-cause fix, and its decision. Step 6 builds their check.
+- `suppressions`: the project's own markers for silencing a check, in addition to the common ones the verify skill already flags.
+
 ### 6. Build the boundary checker
 
 Read references/boundary-enforcement.md.
@@ -113,6 +119,10 @@ Write its invalid and near-miss fixtures first.
 Add a self-test that plants a forbidden import through the normal command and asserts the gate fails with the right rule id.
 A checker that has never rejected anything is not yet a gate.
 
+Give every entry under `invariants` the same treatment: an invalid fixture first, a check with a message that names the root-cause fix, and a place in the self-test.
+Use the project's linter when it can express the rule, and the boundary checker's own analysis when it cannot.
+Before turning a new invariant on in existing code, fix what already breaks it or list each occurrence as an exact, owned exception; code that still shows the old pattern teaches it to the next agent.
+
 ### 7. Plan and wire verification
 
 Read references/verification-catalog.md.
@@ -120,26 +130,37 @@ Let the risks and edge cases found in discovery drive the choices: each one shou
 Write `docs/verification.md` from assets/verification.md with a disposition for every technique in the catalog.
 Wire every adopted technique into one verify command, for example `make verify`.
 Exclude `.orchestrate/` and `.claude/` from every linter, formatter, and test runner the command invokes; the skills keep working state there, and it is not the project's code.
-That command must include the boundary checker, its self-test, and `python3 .orchestrate/scaffold.py check`.
+That command must include the boundary checker, its self-test, the invariants check when the contract has invariants, every journey of the product driver, and `python3 .orchestrate/scaffold.py check`.
 Run the boundary checker before the linter and the type checker: when an import is forbidden, its message names the rule, the sanctioned route, and the decision, and a formatting or type error reported first would hide that.
 Add the same command to CI.
 
-### 8. Write AGENTS.md
+### 8. Build the product driver and the feature map
+
+Read references/product-driver.md.
+Write `docs/features.md` from assets/features.md: the features a user would name, from the critical journeys settled in discovery, each with one journey.
+Build the driver in the project's own toolchain: one command that runs a named journey against the built product and reports every step.
+Run each journey once and look at what it captured before trusting it.
+If the product cannot be driven from a command at all, record why and pass `--no-driver` in step 10; a library or a command-line tool does not qualify.
+
+### 9. Write AGENTS.md
 
 Read references/agents-file.md.
-Insert or replace the scaffold block from assets/agents-block.md in `AGENTS.md`, filled in with this project's real modules and commands.
+Insert or replace the scaffold block from assets/agents-block.md in `AGENTS.md`, filled in with this project's real verify command.
 Preserve everything outside the block.
+The block is an entry map of at most 30 nonblank lines; the check enforces the limit.
 
-### 9. Mark the project as scaffolded
+### 10. Mark the project as scaffolded
 
 ```bash
 python3 .orchestrate/scaffold.py mark --mode <greenfield|brownfield> \
   --verify "<verify command>" \
   --boundaries "<boundary checker command>" \
-  --boundaries-self-test "<self-test command>"
+  --boundaries-self-test "<self-test command>" \
+  --driver "<product driver command>"          # or --no-driver "<reason>"; add --invariants "<command>" when the contract has invariants
 ```
 
-The tool validates every artifact, runs the three commands, and writes `.orchestrate/scaffold.json` only if all of them pass.
+The tool validates every artifact, runs the commands, confirms the driver lists every journey in the feature map, and writes `.orchestrate/scaffold.json` only if all of that passes.
+The marker records a hash of the installed tool, so `status` reports a copy that was modified afterward.
 Never write the marker by hand.
 
 ## Verification
@@ -167,7 +188,8 @@ Report:
 
 - The mode, and the decisions recorded, by id and title, with who decided each. List agent-decided ones first, for review.
 - The assumptions, deferred topics, and open questions from `docs/discovery.md`, each with its owner.
-- The module map and the forbidden edges the checker enforces.
+- The module map and the forbidden edges the checker enforces, the invariants, and the risk surfaces.
+- The features and journeys the driver runs, or the reason there is no driver.
 - The verify command and the techniques adopted, planned, and not applicable.
 - What the boundary checker cannot observe.
 - Anything left unverified.
@@ -177,7 +199,8 @@ Report:
 - references/decision-ledger.md: ledger format, relationships, the cascade procedure, and conflict handling.
 - references/discovery.md: the interview rounds, the blind-spot pass, and the exit criteria.
 - references/architecture-contract.md: the `architecture.json` schema and how to write the module map.
-- references/boundary-enforcement.md: requirements for the custom static boundary checker and its tests.
+- references/boundary-enforcement.md: requirements for the custom static boundary checker and its tests, and for invariants beyond imports.
+- references/product-driver.md: the product driver's contract and the feature map.
 - references/verification-catalog.md: every verification technique and how to choose a disposition.
 - references/agents-file.md: what the AGENTS.md block must contain.
 - references/scaffold-marker.md: how any skill detects that scaffold has run.
@@ -185,4 +208,5 @@ Report:
 - assets/discovery.md: discovery record template.
 - assets/verification.md: verification plan template.
 - assets/agents-block.md: AGENTS.md block template.
+- assets/features.md: feature map template.
 - scripts/scaffold.py: deterministic checks, impact analysis, and the marker.

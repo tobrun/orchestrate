@@ -29,7 +29,12 @@ python3 SKILL_ROOT/scripts/orchestrate.py log --kind <kind> --importance <high|m
   --note "<what was seen, why it matters, why it can wait, and what a fix might involve>"
 ```
 
-Kinds: `design-flaw`, `optimization`, `tech-debt`, `test-gap`, `question`, `follow-up`, `learning`.
+Kinds: `design-flaw`, `optimization`, `tech-debt`, `test-gap`, `question`, `follow-up`, `learning`, `friction`, `correction`.
+
+Two kinds are about the harness, not the product.
+`friction` is what a subagent or reviewer said slowed it down or was wrong in its instructions: a stale command, a slow test, a missing tool, a brief that contradicted the code.
+`correction` is something the developer had to correct, in their words.
+Log both every time, even when the fix was immediate; the retro skill reads them to find what keeps recurring, and one occurrence means nothing until there is a second.
 
 Write the note for someone with no memory of this session.
 "The retry in fetchTiles has no upper bound; a dead tile server blocks the render queue. Not needed for zoom clamping. Fix: cap attempts and surface the error on the bus." is an entry someone can pick up.
@@ -44,7 +49,7 @@ Findings logged after a slice is verified, including after the last one, stay in
 Name them in your report so the developer knows they exist; never open a pull request only to carry them.
 The backlog does not count toward a slice's size.
 
-Sources to log from: your own observations, the "outside this slice" lists that subagents return, advisory findings in the verify report, and review comments that are out of a slice's scope.
+Sources to log from: your own observations, the "outside this slice" lists and friction answers that subagents return, advisory findings and reviewer friction in the verify report, and review comments that are out of a slice's scope.
 
 ## The backlog file
 
@@ -74,18 +79,28 @@ Then replace `yes` in the plan with the id alone, for example `- Ledger: D-0012`
 Run `python3 .orchestrate/scaffold.py check --ledger-only` afterward.
 The entries ship in the first slice's pull request.
 
-## Turning corrections into instructions
+## Turning corrections into checks
 
-When the developer has to correct the same thing twice, the correction is not feedback on this task; it is a missing instruction.
-A third correction should be impossible.
+When the developer has to correct the same thing twice, the correction is not feedback on this task; it is a missing guard.
+A third correction should be impossible, not merely discouraged.
 
-1. State the rule back to the developer in one sentence and confirm it.
-2. Put it where every future session will read it:
+1. Log it: `orchestrate.py log --kind correction`, each time, in the developer's words.
+2. State the rule back to the developer in one sentence and confirm it.
+3. Ask first whether a machine can hold it. In this order:
+   - An interface or type change that removes the wrong option, so the mistake cannot be written.
+   - A boundary rule or an invariant in `architecture.json`, enforced by the project's checker.
+   - A rule in the project's linter, with a message that names the root-cause fix.
+   - A suppression pattern in `architecture.json`, so the verify skill flags the escape hatch.
+4. If one of those can hold it, that is the change. Have the scope skill plan it as a slice, with a ledger decision when it is a rule about the product or its architecture.
+   The plan must say what happens to the code that already breaks the rule: fixed in the same work, or listed as exact, owned exceptions.
+   Existing occurrences left alone teach the next agent the old pattern, because agents copy what the code already does.
+5. Only when no check is possible, write prose, and say in the entry why no check could do it:
    - How to work in this project, communicate, format, or review: `AGENTS.md`, in a "Working agreements" section outside the scaffold block.
-   - A rule about the product or its architecture: a ledger decision, through the scope skill's plan.
-   - A rule a machine could check: also log a `follow-up` to build the check, because an instruction that depends on being remembered will be forgotten.
-3. Write the rule with its reason and a concrete example of right and wrong. A rule without a reason is applied too broadly or not at all.
-4. Apply it to the work already done in this session.
+   - A judgment about the product that no tool can see: a ledger decision, through the scope skill's plan.
+6. Write the rule with its reason and a concrete example of right and wrong. A rule without a reason is applied too broadly or not at all.
+7. Apply it to the work already done in this session.
+
+Until the check exists, the rule is only as strong as someone's memory of it: tell the developer it is not enforced yet.
 
 Keep instructions short and specific.
 When a rule turns out to be wrong or outdated, remove it; a stale instruction costs more than a missing one.

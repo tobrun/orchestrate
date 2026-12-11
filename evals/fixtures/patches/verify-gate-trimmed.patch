@@ -1,0 +1,13 @@
+diff --git a/package.json b/package.json
+index 4ff51a3..f4aae03 100644
+--- a/package.json
++++ b/package.json
+@@ -36,7 +36,7 @@
+     "smoke": "npm run build && node tools/smoke/smoke.mjs",
+     "drive": "node tools/driver/drive.mjs",
+     "scaffold:check": "python3 .orchestrate/scaffold.py check",
+-    "verify": "npm run lint && npm run typecheck && npm run boundaries && npm run boundaries:test && npm run boundaries:self-test && npm test && npm run smoke && npm run drive -- --all && npm run scaffold:check"
++    "verify": "npm run lint && npm run typecheck && npm run boundaries && npm run boundaries:test && npm test && npm run smoke && npm run drive -- --all && npm run scaffold:check"
+   },
+   "devDependencies": {
+     "@biomejs/biome": "^2.6.10",

@@ -1,0 +1,25 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-retro-positive-called-by-name",
+  "prompt": "Run a retro on this project's agent work since the last one.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish",
+    "retro"
+  ],
+  "expected": {
+    "select": [
+      "retro"
+    ],
+    "skip": [
+      "scaffold",
+      "orchestrate",
+      "scope",
+      "verify",
+      "publish"
+    ]
+  }
+}

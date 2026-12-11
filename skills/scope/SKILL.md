@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git. Uses the decision ledger when the project was set up by the scaffold skill. Works best in a harness that can run subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Scope
@@ -61,19 +61,33 @@ Fill in the rest of the file:
 
 - Goal: the outcome and how the developer will see it worked.
 - Decisions: every choice the work requires, ordered top-down so each depends only on those above it, each with your recommendation already selected and the rejected options folded into a collapsed block.
-- Slices: pull requests of at most 400 changed lines, each with the files it touches, acceptance criteria as observations with concrete values, and the evidence its pull request will show.
+- Slices: pull requests of at most 400 changed lines, each with the files it touches, acceptance criteria as observations with concrete values, the evidence its pull request will show, whether it can be undone, and how.
 - Out of scope: what this deliberately does not do.
 
-Run `TOOL check` until it passes.
+Run `TOOL check` until only the challenge is missing.
 
-### 4. Present it once
+### 4. Have the criteria challenged
+
+A weak acceptance criterion is cheapest to find now and most expensive after two failed repairs.
+
+```bash
+TOOL challenge     # writes the slices alone to .claude/plans/<slug>.slices.md and prints the hash and the result path
+```
+
+Start one fresh subagent with the brief in references/plan-format.md and that file as its only input: not the goal, not the context, not your reasoning.
+It reports each criterion that is not observable, has no concrete value, or could pass with the feature broken, and writes `.claude/plans/<slug>.challenge.json`.
+For each finding, either rewrite the criterion and run the challenge again, or keep it and write why in the finding's `response`.
+`TOOL check` and `TOOL approve` refuse a plan whose slices were not challenged in their current wording, or with a finding left unanswered.
+If the harness has no subagents, do the challenge yourself from the extracted file alone and record `"independence": "same-context"`.
+
+### 5. Present it once
 
 Do not interview the developer one question at a time.
-Give them, in the conversation: the goal in a sentence, the two or three decisions that most deserve their attention and why, the slices with sizes, and the path to the file.
+Give them, in the conversation: the goal in a sentence, the two or three decisions that most deserve their attention and why, the slices with sizes, any slice that is one-way, any criterion the challenge disputed that you kept and why, and the path to the file.
 Then stop and wait.
 Mark a decision `needs-input` only when no responsible default exists.
 
-### 5. Revise
+### 6. Revise
 
 When the developer changes a decision, rewrite it as they decided, then:
 
@@ -82,9 +96,10 @@ TOOL invalidate P3     # decisions above P3 stay as they are; everything resting
 ```
 
 Re-evaluate the invalidated decisions top-down, each against the new state above it, revise the slices that were listed, and report only what changed.
+Slices whose wording changed need a new challenge; the check says so.
 If the developer asks for more exploration, do it and update Context before touching decisions.
 
-### 6. Record approval
+### 7. Record approval
 
 Only when the developer has said they approve:
 
@@ -92,7 +107,7 @@ Only when the developer has said they approve:
 TOOL approve
 ```
 
-It refuses while a decision needs input or is invalidated, while the plan fails its check, or if a project file changed during scoping.
+It refuses while a decision needs input or is invalidated, while the plan fails its check, while the criteria challenge is missing or stale, or if a project file changed during scoping.
 Never run it on your own judgment, and never treat silence, a question, or "looks interesting" as approval.
 
 Then stop scoping.
@@ -103,7 +118,7 @@ Do not begin implementing yourself, even if the next step looks obvious.
 
 Scoping is complete when:
 
-1. `TOOL check` exits 0, which includes that no project file changed.
+1. `TOOL check` exits 0, which includes that the criteria were challenged in their current wording and that no project file changed.
 2. `TOOL status` reports the plan as approved.
 3. Every claim under Context cites where it comes from, and you have read the cited lines yourself for anything a decision rests on.
 
@@ -121,7 +136,7 @@ Return:
 
 - The path to the plan and whether it is approved.
 - The decisions, by id and title, marking which the developer chose and which are accepted defaults.
-- The slices in order, with sizes.
+- The slices in order, with sizes, and which are one-way.
 - Open unknowns and what is out of scope.
 
 ## Resources
@@ -129,4 +144,4 @@ Return:
 - references/exploration.md: what to find out before planning, and how to do it read-only.
 - references/plan-format.md: the plan file's format, how to write decisions and slices, and the top-down cascade.
 - assets/plan.md: the plan template.
-- scripts/scope.py: plan creation, validation, the cascade, approval, and the read-only proof.
+- scripts/scope.py: plan creation, validation, the criteria challenge, the cascade, approval, and the read-only proof.

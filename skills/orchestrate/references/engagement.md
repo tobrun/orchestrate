@@ -42,7 +42,8 @@ The exception is anything the developer must act on now, such as a failure outsi
 | A fact that fills an unknown | Note it for the slice's brief; if it moves a decision, have the scope skill revise the plan |
 | A concern about the diff | If it is within the slice's acceptance criteria, pass it to the implementation or repair subagent. Otherwise log it |
 | Something that matters but not now | `orchestrate.py log` |
-| The same correction a second time | Make it a durable instruction, as in references/backlog.md |
+| A correction | `orchestrate.py log --kind correction`, then apply it |
+| The same correction a second time | Make it a check, or an instruction where no check can exist, as in references/backlog.md |
 | Nothing | Proceed on the stated default. Do not ask again |
 
 ## Limits

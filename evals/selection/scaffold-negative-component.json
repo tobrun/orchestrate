@@ -7,16 +7,19 @@
     "orchestrate",
     "scope",
     "verify",
-    "publish"
+    "publish",
+    "retro"
   ],
   "expected": {
-    "select": [],
+    "select": [
+      "orchestrate"
+    ],
     "skip": [
       "scaffold",
-      "orchestrate",
       "scope",
       "verify",
-      "publish"
+      "publish",
+      "retro"
     ]
   }
 }

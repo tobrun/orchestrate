@@ -59,7 +59,8 @@ class VerifyCase(ProjectCase):
 
     def review(self, name: str, status: str = "passed", findings: list | None = None, **extra) -> None:
         data = {"schema": "orchestrate-verify-review/v1", "reviewer": name, "status": status, "independence": "subagent",
-                "summary": f"{name} review", "checked": ["read the diff", "ran the tests"], "findings": findings or [], **extra}
+                "summary": f"{name} review", "checked": ["read the diff", "ran the tests"], "findings": findings or [],
+                "friction": "", **extra}
         (self.run_dir / "reviews" / f"{name}.json").write_text(json.dumps(data))
 
     def all_reviews(self) -> None:
@@ -230,6 +231,139 @@ class GatesTest(VerifyCase):
         gate = self.gates()["contract-change-recorded"]
         self.assertEqual(gate["status"], "passed")
         self.assertIn("D-0005", gate["detail"])
+
+
+class RiskAndEscapeHatchTest(VerifyCase):
+    """A small diff is not a safe diff: risk surfaces, one-way changes, and silenced checks get a full review."""
+
+    def commit(self, message: str) -> None:
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message)
+
+    def declare_risk(self) -> None:
+        contract = self.contract()
+        contract["risk"] = [{"id": "RISK-001", "capability": "schema migration", "paths": ["src/bus/migrations/*"],
+                             "why": "Runs once against stored data.", "decision": "D-0003"}]
+        contract["suppressions"] = [r"tilekit-allow\("]
+        self.write_contract(contract)
+        self.commit("declare risk")
+
+    def test_one_line_change_to_a_risk_surface_gets_separate_reviewers_and_security(self) -> None:
+        self.declare_risk()
+        (self.project / "src" / "bus" / "migrations").mkdir()
+        (self.project / "src" / "bus" / "migrations" / "001.ts").write_text("export const up = 1;\n")
+        run = self.start(review="auto")
+        self.assertEqual(run["required_reviewers"], [*verify.REVIEWERS, "security"])
+        self.assertIn("RISK-001 (schema migration) is touched by src/bus/migrations/001.ts", run["review_mode"])
+        self.assertEqual(run["risk"], [{"id": "RISK-001", "capability": "schema migration", "files": ["src/bus/migrations/001.ts"]}])
+        self.assertEqual(self.verify("gates").returncode, 0)
+        for name in verify.REVIEWERS:
+            self.review(name)
+        report, _ = self.report(3)
+        self.assertEqual(report["verdict"], "incomplete")
+        self.assertIn("security", " ".join(report["gaps"]))
+        self.review("security")
+        report, _ = self.report(0)
+        self.assertEqual(report["risk"], run["risk"])
+
+    def test_the_same_change_outside_the_surface_stays_combined(self) -> None:
+        self.declare_risk()
+        self.change_source()
+        self.assertEqual(self.start(review="auto")["required_reviewers"], ["combined"])
+
+    def test_one_way_task_forces_security_and_carries_the_undo(self) -> None:
+        self.change_source()
+        result = self.verify("start", "--review", "auto", "--task-text",
+                             "Drop the legacy column.\n\n- Reversibility: one-way\n\nUndo: Restore from the nightly backup; rows written after it are lost.")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = json.loads((self.run_dir / "run.json").read_text())
+        self.assertEqual(run["reversibility"], "one-way")
+        self.assertEqual(run["undo"], "Restore from the nightly backup; rows written after it are lost.")
+        self.assertIn("security", run["required_reviewers"])
+        self.assertIn("marks the change one-way", run["review_mode"])
+
+    def test_added_suppressions_skips_and_excuses_are_flagged(self) -> None:
+        self.declare_risk()
+        (self.project / "src" / "ui" / "toolbar.ts").write_text(
+            "// eslint-disable-next-line no-explicit-any\n"
+            "export const toolbar: any = 1; // tilekit-allow(BOUNDARY-001)\n"
+            "// This is a workaround for now, safe to ignore.\n")
+        (self.project / "src" / "ui" / "toolbar.test.ts").write_text("it.skip('renders', () => {});\n")
+        run = self.start(review="auto")
+        attention = "\n".join(run["attention"])
+        self.assertIn("suppression added: src/ui/toolbar.ts:1: eslint-disable", attention)
+        self.assertIn("suppression added: src/ui/toolbar.ts:2: tilekit-allow(", attention)
+        self.assertIn("justification comment added: src/ui/toolbar.ts:3", attention)
+        self.assertIn("skipped test added: src/ui/toolbar.test.ts:1", attention)
+        self.assertEqual(run["required_reviewers"], list(verify.REVIEWERS))
+
+    def test_prose_about_suppressions_is_not_a_suppression(self) -> None:
+        (self.project / "docs" / "architecture.md").write_text("# Architecture\n\nNever add eslint-disable or a TODO as a workaround.\n")
+        self.assertEqual([n for n in self.start(review="auto")["attention"] if "added" in n], [])
+
+    def test_existing_suppressions_are_not_reported_again(self) -> None:
+        (self.project / "src" / "ui" / "old.ts").write_text("// eslint-disable-next-line\nexport const old = 1;\n")
+        self.commit("old suppression")
+        (self.project / "src" / "ui" / "old.ts").write_text("// eslint-disable-next-line\nexport const old = 2;\n")
+        self.assertEqual([n for n in self.start(review="auto")["attention"] if "suppression" in n], [])
+
+
+class HistoryAndFrictionTest(VerifyCase):
+    def events(self) -> list[dict]:
+        path = self.project / ".orchestrate" / "history" / "events.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else []
+
+    def test_every_verdict_is_recorded_and_git_ignores_the_history(self) -> None:
+        self.change_source()
+        self.start()
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.all_reviews()
+        self.review("tests", "failed", [{"severity": "blocking", "basis": "criterion", "criterion": "Add a toolbar constant to ui.",
+                                         "summary": "No test covers the toolbar.", "file": "src/ui/toolbar.ts", "line": 1, "evidence": "Deleted it; tests pass."}],
+                    friction="The test command is not documented.", model="other-family-1")
+        self.report(1)
+        self.review("tests")
+        self.report(0)
+        events = self.events()
+        self.assertEqual([(e["event"], e["verdict"]) for e in events], [("verify-report", "fail"), ("verify-report", "pass")])
+        first = events[0]
+        self.assertEqual(first["schema"], verify.HISTORY_SCHEMA)
+        self.assertEqual(first["tool"], "verify")
+        self.assertEqual(first["candidate"], events[1]["candidate"])
+        self.assertEqual(first["blocking"], [{"reviewer": "tests", "basis": "criterion", "summary": "No test covers the toolbar.",
+                                              "file": "src/ui/toolbar.ts", "line": 1, "criterion": "Add a toolbar constant to ui."}])
+        self.assertEqual(first["friction"], [{"reviewer": "tests", "text": "The test command is not documented."}])
+        self.assertIn({"reviewer": "tests", "status": "failed", "independence": "subagent", "model": "other-family-1"}, first["reviews"])
+        self.assertNotIn(".orchestrate/history", self.git("status", "--porcelain", "--untracked-files=all"))
+
+    def test_friction_is_required_and_reaches_the_report_without_changing_the_verdict(self) -> None:
+        self.change_source()
+        self.start()
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.all_reviews()
+        path = self.run_dir / "reviews" / "spec.json"
+        data = json.loads(path.read_text())
+        del data["friction"]
+        path.write_text(json.dumps(data))
+        report, _ = self.report(3)
+        self.assertIn("friction is required", json.dumps(report))
+        self.review("spec", friction="The driver command was missing from the brief.")
+        report, out = self.report(0)
+        self.assertEqual(report["friction"], [{"reviewer": "spec", "text": "The driver command was missing from the brief."}])
+        self.assertIn("1 friction note(s)", out)
+
+    def test_second_harness_and_optional_invariants_gate_are_recorded(self) -> None:
+        self.assertEqual(self.mark("true", "greenfield", "--invariants", "true").returncode, 0)
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "invariants")
+        self.change_source()
+        run = self.start("--second-harness", "codex")
+        self.assertEqual(run["second_harness"], "codex")
+        self.assertEqual(list(run["commands"]), ["boundaries", "boundaries_self_test", "invariants", "verify"])
+        self.assertIsNone(run["driver"])
+        self.assertEqual(self.verify("gates").returncode, 0)
+        gates = json.loads((self.run_dir / "gates.json").read_text())
+        self.assertIn("invariants", [g["name"] for g in gates["gates"]])
 
 
 class ReportTest(VerifyCase):

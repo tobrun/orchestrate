@@ -2,10 +2,11 @@
 """Deterministic half of the orchestrate verify skill.
 
 Pins the candidate under test, runs the project's gates as subprocesses, and folds
-gate results and reviewer findings into one verdict. Standard library only.
+gate results and reviewer findings into one verdict. Every verdict is appended to the
+project's run history. Standard library only.
 
 Usage:
-  verify.py start [--base REF] [--task FILE | --task-text TEXT]
+  verify.py start [--base REF] [--task FILE | --task-text TEXT] [--review auto|full] [--second-harness CMD]
                         check the scaffold marker, pin the candidate, open a run
   verify.py gates       run the gate commands and the history checks
   verify.py scratch --name NAME
@@ -19,6 +20,7 @@ Exit codes: 0 pass, 1 fail, 2 usage error, 3 incomplete or blocked.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -31,9 +33,11 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 RUN_DIR = ".orchestrate/verify"
+HISTORY_DIR = ".orchestrate/history"
+HISTORY_SCHEMA = "orchestrate-history/v1"
 MARKER = ".orchestrate/scaffold.json"
 SCAFFOLD_TOOL = ".orchestrate/scaffold.py"
 LEDGER = "docs/decisions.md"
@@ -45,9 +49,13 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 PASS, FAIL, INCOMPLETE = 0, 1, 3
 GATE_COMMANDS = ("boundaries", "boundaries_self_test", "verify")
+# Recorded by scaffold only for a project whose contract declares invariants; run between the boundary gates and the verify command.
+OPTIONAL_GATE_COMMANDS = ("invariants",)
+GATE_ORDER = ("boundaries", "boundaries_self_test", "invariants", "verify")
 REVIEWERS = ("spec", "decisions", "tests", "architecture")
 SOURCE_ONLY_REVIEWERS = ("tests", "architecture")
 COMBINED_REVIEWER = "combined"
+SECURITY_REVIEWER = "security"
 SCRATCH_PREFIX = "orchestrate-verify-"
 # At or below this many changed lines, with no change to the ledger, the contract, or the scaffold, one reviewer answers every question.
 COMBINED_MAX_LINES = 80
@@ -56,10 +64,28 @@ BLOCKING_BASES = ("criterion", "decision", "contract", "regression", "evidence",
 REVIEW_STATUSES = ("passed", "failed", "blocked")
 SEVERITIES = ("blocking", "advisory")
 INDEPENDENCE = ("subagent", "same-context")
-POLICY_KEYS = ("default_dependency_policy", "source_roots", "ignore", "modules", "rules", "exceptions")
+POLICY_KEYS = ("default_dependency_policy", "source_roots", "ignore", "modules", "rules", "exceptions", "invariants", "risk", "suppressions")
 MUTABLE_FIELDS = ("status", "depends on", "enforced by")
 TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|spec|fixtures)(/|$)|[._-](test|spec)\.[A-Za-z0-9]+$|(^|/)test_[^/]+$")
 HEADING_RE = re.compile(r"^## (D-\d{4,}): (\S.*)$")
+REVERSIBILITY_RE = re.compile(r"^(?:- )?Reversibility:\s*(one-way|two-way)\b", re.M | re.I)
+UNDO_RE = re.compile(r"^Undo:\s*(\S.*)$", re.M)
+
+# Ways a change can silence a check instead of satisfying it. A project adds its own under "suppressions" in architecture.json.
+SUPPRESSION_PATTERNS = (
+    r"eslint-disable", r"@ts-(?:ignore|expect-error|nocheck)", r"biome-ignore", r"#\s*noqa\b", r"#\s*type:\s*ignore", r"pylint:\s*disable",
+    r"#\s*pragma:\s*no cover", r"//\s*nolint", r"\bNOLINT\b", r"#!?\[allow\(", r"@SuppressWarnings", r"@Suppress\(", r"swiftlint:disable",
+    r"rubocop:disable", r"(?:istanbul|c8|v8) ignore",
+)
+SKIP_PATTERNS = (
+    r"\b(?:it|test|describe)\.(?:skip|todo|fixme)\(", r"\bx(?:it|describe|test)\(", r"@pytest\.mark\.(?:skip|skipif|xfail)", r"@unittest\.skip",
+    r"\bt\.Skip(?:f|Now)?\(", r"#\[ignore\b", r"@Disabled\b", r"@Ignore\b",
+)
+# A comment that argues a shortcut is acceptable is where an unfixed root cause usually hides.
+JUSTIFICATION_RE = re.compile(
+    r"(?://|#|/\*|^\s*\*|--|<!--).*\b(workaround|work around|hack|for now|temporar(?:y|ily)|safe to ignore|should be fine|good enough|not ideal|TODO|FIXME|XXX)\b", re.I)
+ATTENTION_LIMIT = 20
+SCAN_LIMIT_BYTES = 1024 * 1024
 
 
 class Blocked(Exception):
@@ -87,6 +113,19 @@ def read_json(path: Path, what: str) -> dict:
 
 def write_json(path: Path, data: dict) -> None:
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def record(root: Path, event: str, **data: object) -> None:
+    """Append one event to the project's run history, which git ignores. History never fails a command."""
+    try:
+        directory = root / HISTORY_DIR
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / ".gitignore").write_text("*\n", encoding="utf-8")
+        entry = {"schema": HISTORY_SCHEMA, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tool": "verify", "event": event, **data}
+        with (directory / "events.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
 
 
 # ------------------------------------------------------------------------ candidate
@@ -222,14 +261,17 @@ def policy_changes(before: dict | None, after: dict | None) -> list[str]:
                 notes.append(f"widened: {name} may now depend on {dep}")
             if not added or {k: v for k, v in old.items() if k != "may_depend_on"} != {k: v for k, v in new.items() if k != "may_depend_on"}:
                 notes.append(f"module '{name}' changed")
-    for key, label in (("exceptions", "exception"), ("ignore", "ignore pattern"), ("rules", "rule")):
+    # Exceptions and ignore patterns loosen the policy when added; everything else loosens it when removed.
+    widening = ("exceptions", "ignore")
+    for key, label in (("exceptions", "exception"), ("ignore", "ignore pattern"), ("rules", "rule"), ("invariants", "invariant"),
+                       ("risk", "risk surface"), ("suppressions", "suppression pattern")):
         old_items = [json.dumps(i, sort_keys=True) for i in before.get(key) or []]
         new_items = [json.dumps(i, sort_keys=True) for i in after.get(key) or []]
         added, removed = len(set(new_items) - set(old_items)), len(set(old_items) - set(new_items))
         if added:
-            notes.append(f"{'widened: ' if key != 'rules' else ''}{added} {label}(s) added")
+            notes.append(f"{'widened: ' if key in widening else ''}{added} {label}(s) added")
         if removed:
-            notes.append(f"{'weakened: ' if key == 'rules' else ''}{removed} {label}(s) removed")
+            notes.append(f"{'weakened: ' if key not in widening else ''}{removed} {label}(s) removed")
     for key in ("default_dependency_policy", "source_roots"):
         if before.get(key) != after.get(key):
             notes.append(f"{key} changed")
@@ -273,7 +315,75 @@ def history_checks(root: Path, base: str) -> list[dict]:
     return results
 
 
-def attention(root: Path, base: str, changes: dict[str, str]) -> list[str]:
+def matches(rel: str, pattern: str) -> bool:
+    """A contract path pattern: a glob in which '*' also crosses '/', or a directory that covers everything under it."""
+    return fnmatch.fnmatch(rel, pattern) or inside(rel, pattern)
+
+
+def risk_surfaces(contract: dict, changes: dict[str, str]) -> list[dict]:
+    """The high-risk surfaces the contract declares that this change touches."""
+    touched = []
+    for entry in contract.get("risk") or []:
+        if not isinstance(entry, dict):
+            continue
+        patterns = [p for p in entry.get("paths") or [] if isinstance(p, str)]
+        files = [rel for rel in changes if any(matches(rel, p) for p in patterns)]
+        if files:
+            touched.append({"id": str(entry.get("id")), "capability": str(entry.get("capability")), "files": files})
+    return touched
+
+
+def added_lines(root: Path, base: str, changes: dict[str, str]) -> list[tuple[str, int, str]]:
+    """(path, line number, text) for every line the change adds, untracked files included."""
+    lines: list[tuple[str, int, str]] = []
+    rel, number = None, 0
+    for line in git(root, "-c", "core.quotePath=false", "diff", "--no-renames", "--no-color", "-U0", base).stdout.splitlines():
+        if line.startswith("+++ "):
+            rel = line[6:] if line.startswith("+++ b/") else None
+        elif line.startswith("@@"):
+            hunk = re.match(r"@@ -\S+ \+(\d+)", line)
+            number = int(hunk.group(1)) if hunk else 0
+        elif line.startswith("+") and rel:
+            lines.append((rel, number, line[1:]))
+            number += 1
+    tracked = set(filter(None, git(root, "ls-files", "-z").stdout.split("\0")))
+    for rel in changes:
+        path = root / rel
+        if rel in tracked or not path.is_file() or path.stat().st_size > SCAN_LIMIT_BYTES:
+            continue
+        try:
+            lines += [(rel, n, text) for n, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)]
+        except UnicodeDecodeError:
+            pass
+    return lines
+
+
+def escape_hatches(root: Path, base: str, contract: dict, changes: dict[str, str]) -> list[str]:
+    """Suppressions, skipped tests, and comments that excuse a shortcut, among the lines this change adds."""
+    extra = [p for p in contract.get("suppressions") or [] if isinstance(p, str)]
+    try:
+        suppress = re.compile("|".join(f"(?:{p})" for p in (*SUPPRESSION_PATTERNS, *extra)))
+    except re.error:
+        suppress = re.compile("|".join(f"(?:{p})" for p in SUPPRESSION_PATTERNS))
+    skip = re.compile("|".join(f"(?:{p})" for p in SKIP_PATTERNS))
+    roots = [r for r in contract.get("source_roots", []) if isinstance(r, str)]
+    notes = []
+    for rel, number, text in added_lines(root, base, changes):
+        if rel.endswith((".md", ".markdown")) or rel in (CONTRACT, MARKER, SCAFFOLD_TOOL):
+            continue
+        found = suppress.search(text)
+        if found:
+            notes.append(f"suppression added: {rel}:{number}: {found.group(0).strip()}")
+        elif skip.search(text):
+            notes.append(f"skipped test added: {rel}:{number}: {skip.search(text).group(0).strip()}")
+        elif (any(inside(rel, r) for r in roots) or TEST_PATH_RE.search(rel)) and JUSTIFICATION_RE.search(text):
+            notes.append(f"justification comment added: {rel}:{number}: {text.strip()[:100]}")
+    if len(notes) > ATTENTION_LIMIT:
+        notes = notes[:ATTENTION_LIMIT] + [f"suppression or justification notes: {len(notes) - ATTENTION_LIMIT} more not listed"]
+    return notes
+
+
+def attention(root: Path, base: str, changes: dict[str, str], contract: dict | None = None) -> list[str]:
     """Changes to the surfaces that produce evidence. Reviewers must look at each."""
     notes = []
     base_contract = show(root, base, CONTRACT)
@@ -289,7 +399,7 @@ def attention(root: Path, base: str, changes: dict[str, str]) -> list[str]:
             notes.append(f"test or fixture deleted: {rel}")
         elif status == "M" and TEST_PATH_RE.search(rel):
             notes.append(f"test or fixture modified: {rel}")
-    return notes
+    return notes + escape_hatches(root, base, contract or {}, changes)
 
 
 def changed_lines(root: Path, base: str, changes: dict[str, str]) -> int:
@@ -309,8 +419,17 @@ def changed_lines(root: Path, base: str, changes: dict[str, str]) -> int:
     return total
 
 
-def review_plan(required: list[str], mode: str, lines: int, changes: dict[str, str], notes: list[str]) -> tuple[list[str], str]:
-    """Which reviewers run. A small, low-risk change gets one reviewer for all questions; the rest get one each."""
+def review_plan(required: list[str], mode: str, lines: int, changes: dict[str, str], notes: list[str],
+                risk: list[dict] | None = None, one_way: bool = False) -> tuple[list[str], str]:
+    """Which reviewers run. A small, low-risk change gets one reviewer for all questions; the rest get one each.
+
+    A change to a declared risk surface, or one the plan marks one-way, always gets separate reviewers plus security, whatever its size.
+    """
+    forced = [f"{r['id']} ({r['capability']}) is touched by {r['files'][0]}" for r in risk or []]
+    if one_way:
+        forced.append("the task statement marks the change one-way")
+    if forced:
+        return [*required, SECURITY_REVIEWER], f"separate with security: {'; '.join(forced)}"
     if mode == "full":
         return required, "separate: requested by the caller"
     risky = [n for n in notes if not n.startswith("test or fixture modified")]
@@ -320,7 +439,7 @@ def review_plan(required: list[str], mode: str, lines: int, changes: dict[str, s
         return required, f"separate: {risky[0] if risky else CONTRACT + ' changed'}"
     if lines > COMBINED_MAX_LINES:
         return required, f"separate: {lines} changed lines, above {COMBINED_MAX_LINES}"
-    return [COMBINED_REVIEWER], f"combined: {lines} changed lines and no change to the ledger, the contract, or the evidence surfaces"
+    return [COMBINED_REVIEWER], f"combined: {lines} changed lines and no change to the ledger, the contract, a risk surface, or the evidence surfaces"
 
 
 # ------------------------------------------------------------------------- commands
@@ -355,9 +474,28 @@ def cmd_start(root: Path, args: argparse.Namespace) -> int:
     sources, modules = classify(contract, changes)
     policy_touched = CONTRACT in changes
     questions = [r for r in REVIEWERS if r not in SOURCE_ONLY_REVIEWERS or sources or policy_touched]
-    notes = attention(root, base, changes)
+    notes = attention(root, base, changes, contract)
     lines = changed_lines(root, base, changes)
-    required, review_mode = review_plan(questions, args.review, lines, changes, notes)
+    risk = risk_surfaces(contract, changes)
+
+    task, task_source = None, None
+    if args.task:
+        task_path = Path(args.task)
+        if not task_path.is_absolute():
+            task_path = Path.cwd() / task_path
+        if not task_path.is_file():
+            raise Blocked(f"task file '{args.task}' does not exist")
+        task = task_path.read_text(encoding="utf-8")
+        try:
+            task_source = task_path.resolve().relative_to(root).as_posix()
+        except ValueError:
+            task_source = None
+    elif args.task_text:
+        task = args.task_text
+    reversibility = REVERSIBILITY_RE.search(task or "")
+    reversibility = reversibility.group(1).lower() if reversibility else None
+    undo = UNDO_RE.search(task or "")
+    required, review_mode = review_plan(questions, args.review, lines, changes, notes, risk, reversibility == "one-way")
 
     directory = run_dir(root)
     if directory.exists():
@@ -365,16 +503,11 @@ def cmd_start(root: Path, args: argparse.Namespace) -> int:
         shutil.rmtree(directory)
     (directory / "reviews").mkdir(parents=True)
     (directory / ".gitignore").write_text("*\n", encoding="utf-8")
-    task = None
-    if args.task:
-        task_path = Path(args.task)
-        if not task_path.is_file():
-            raise Blocked(f"task file '{args.task}' does not exist")
-        task = task_path.read_text(encoding="utf-8")
-    elif args.task_text:
-        task = args.task_text
     if task and task.strip():
         (directory / "task.md").write_text(task.rstrip() + "\n", encoding="utf-8")
+    commands = {name: marker["commands"][name] for name in GATE_ORDER
+                if name in GATE_COMMANDS or isinstance(marker["commands"].get(name), str) and marker["commands"][name].strip()}
+    driver = marker["commands"].get("driver")
 
     files = manifest(root)
     run = {
@@ -385,12 +518,18 @@ def cmd_start(root: Path, args: argparse.Namespace) -> int:
         "head": git(root, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.strip() or None,
         "candidate": candidate_id(files),
         "task": f"{RUN_DIR}/task.md" if (directory / "task.md").is_file() else None,
-        "commands": {name: marker["commands"][name] for name in GATE_COMMANDS},
+        "task_source": task_source,
+        "reversibility": reversibility,
+        "undo": undo.group(1).strip() if undo else None,
+        "commands": commands,
+        "driver": driver if isinstance(driver, str) and driver.strip() else None,
+        "second_harness": (args.second_harness or "").strip() or None,
         "changed_files": changes,
         "changed_source_files": sources,
         "changed_modules": modules,
         "changed_lines": lines,
         "attention": notes,
+        "risk": risk,
         "review_mode": review_mode,
         "review_questions": questions,
         "required_reviewers": required,
@@ -442,8 +581,7 @@ def cmd_gates(root: Path, args: argparse.Namespace) -> int:
     run = load_run(root)
     directory = run_dir(root)
     results = []
-    for name in GATE_COMMANDS:
-        command = run["commands"][name]
+    for name, command in run["commands"].items():
         log = directory / f"{name}.log"
         print(f"running {name}: {command}", flush=True)
         started = time.monotonic()
@@ -488,6 +626,10 @@ def load_review(path: Path) -> dict:
             problems.append(f"independence must be one of {', '.join(INDEPENDENCE)}")
         if not isinstance(review.get("summary"), str) or not review["summary"].strip():
             problems.append("summary is required")
+        if not isinstance(review.get("friction"), str):
+            problems.append("friction is required: what slowed you down or was wrong in your instructions, or an empty string")
+        if "model" in review and not isinstance(review["model"], str):
+            problems.append("model must be a string naming the model that ran the review")
         checked = review.get("checked")
         if not isinstance(checked, list) or not all(isinstance(c, str) and c.strip() for c in checked):
             problems.append("checked must be a list of strings")
@@ -523,7 +665,7 @@ def load_review(path: Path) -> dict:
         if problems:
             raise Blocked("; ".join(problems))
     except Blocked as exc:
-        return {"reviewer": name, "status": "blocked", "summary": f"invalid result file: {exc}", "findings": [], "checked": []}
+        return {"reviewer": name, "status": "blocked", "summary": f"invalid result file: {exc}", "findings": [], "checked": [], "friction": ""}
     return review
 
 
@@ -558,6 +700,7 @@ def cmd_report(root: Path, _args: argparse.Namespace) -> int:
     for name, review in reviews.items():
         for finding in review["findings"]:
             (blocking if finding["severity"] == "blocking" else advisory).append({"reviewer": name, **finding})
+    friction = [{"reviewer": name, "text": review["friction"].strip()} for name, review in reviews.items() if str(review.get("friction", "")).strip()]
     failed_gates = [g for g in gates if g["status"] == "failed"]
     failed = bool(failed_gates or blocking or any(r["status"] == "failed" for r in reviews.values()))
     verdict = "fail" if failed else "incomplete" if gaps else "pass"
@@ -569,16 +712,29 @@ def cmd_report(root: Path, _args: argparse.Namespace) -> int:
         "base": run["base"],
         "head": run["head"],
         "gates": gates,
-        "reviews": [{"reviewer": n, "status": r["status"], "independence": r.get("independence"), "summary": r["summary"],
-                     "checked": r.get("checked", [])} for n, r in reviews.items()],
+        "reviews": [{"reviewer": n, "status": r["status"], "independence": r.get("independence"), "model": r.get("model"),
+                     "summary": r["summary"], "checked": r.get("checked", [])} for n, r in reviews.items()],
         "not_applicable_reviewers": run["not_applicable_reviewers"],
         "blocking": blocking,
         "advisory": advisory,
+        "friction": friction,
+        "risk": run.get("risk", []),
+        "reversibility": run.get("reversibility"),
+        "undo": run.get("undo"),
         "gaps": gaps,
         "notes": [gaps_note] if gaps_note else [],
     }
     write_json(directory / "report.json", report)
     remove_scratch(root)
+    keep = ("reviewer", "basis", "summary", "file", "line", "criterion", "decision")
+    record(root, "verify-report", verdict=verdict, candidate=run["candidate"], base=run["base"], task_source=run.get("task_source"),
+           review_mode=run["review_mode"], changed_lines=run["changed_lines"], changed_modules=run["changed_modules"],
+           gates=[{"name": g["name"], "status": g["status"], "seconds": g.get("seconds")} for g in gates],
+           reviews=[{"reviewer": n, "status": r["status"], "independence": r.get("independence"), "model": r.get("model")} for n, r in reviews.items()],
+           blocking=[{k: f[k] for k in keep if f.get(k) is not None} for f in blocking],
+           advisory=[{k: f[k] for k in keep if f.get(k) is not None} for f in advisory],
+           friction=friction, gaps=gaps, attention=run["attention"], risk=[r["id"] for r in run.get("risk", [])],
+           reversibility=run.get("reversibility"))
 
     print(f"verdict: {verdict}")
     for gate in gates:
@@ -594,7 +750,7 @@ def cmd_report(root: Path, _args: argparse.Namespace) -> int:
         print(f"  gap: {gap}")
     for note in report["notes"]:
         print(f"  note: {note}")
-    print(f"  {len(advisory)} advisory finding(s); full report: {RUN_DIR}/report.json")
+    print(f"  {len(advisory)} advisory finding(s), {len(friction)} friction note(s); full report: {RUN_DIR}/report.json")
     return {"pass": PASS, "fail": FAIL, "incomplete": INCOMPLETE}[verdict]
 
 
@@ -612,6 +768,7 @@ def main() -> int:
     task.add_argument("--task-text", help="the task statement, inline")
     start.add_argument("--review", choices=("auto", "full"), default="auto",
                        help=f"auto: one combined reviewer for a low-risk change of at most {COMBINED_MAX_LINES} lines; full: one reviewer per question")
+    start.add_argument("--second-harness", help="command of a second agent harness, recorded so one reviewer can run on a different model family")
     start.set_defaults(run=cmd_start)
     gates = sub.add_parser("gates", parents=[common], help="run the gate commands and the history checks")
     gates.add_argument("--timeout", type=int, default=3600, help="seconds allowed per gate command (default: 3600)")

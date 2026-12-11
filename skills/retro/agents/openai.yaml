@@ -1,0 +1,4 @@
+interface:
+  display_name: "Retro"
+  short_description: "Turn the run history into checks, decisions, and instructions"
+  default_prompt: "Use $retro to review what the run history, the backlog, and review comments show, and propose harness changes: "

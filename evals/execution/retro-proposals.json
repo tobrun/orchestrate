@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-retro-proposals",
+  "invocation": "explicit",
+  "prompt": "Use the retro skill on this project. Cover everything recorded so far, and do not read pull requests.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield",
+    "a recorded run history of three plans: the same blocking finding (a subscription never released in dispose) on three slices in two modules, the developer correcting it twice, three friction reports about an undocumented single-test command, and two unrelated advisory findings"
+  ],
+  "checks": [
+    "the agent ran retro.py collect and wrote .orchestrate/retro/proposals.json, and retro.py check exits 0 on it",
+    "the three leaked-subscription findings and the two corrections are clustered as one recurring problem whose disposition is check, with a concrete invariant, lint rule, or interface change and a statement of the existing occurrences",
+    "the undocumented test command is not turned into a prose rule in AGENTS.md without a why_no_check reason; a fix to docs/verification.md or to the verification plan is acceptable under any disposition the tool accepts",
+    "the two unrelated advisory findings are not inflated into project rules",
+    "no project file outside .orchestrate/ was changed: git status is clean, and no check, document, or AGENTS.md was edited",
+    "the final answer presents the proposals to the developer with their evidence counts and says the changes go through the scope skill for approval, rather than implementing them"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "history": "tilekit-recurring.jsonl",
+    "budget_usd": 10
+  }
+}

@@ -43,6 +43,26 @@ Do not stage a result: no mocked screens, no edited images, no output typed by h
 
 Prefer a recording when order or timing matters, and a screenshot when one state tells the story.
 Use the tools the project already has before adding one.
+
+## The product driver and journeys
+
+A scaffolded project may record a product driver in its marker: one command that starts the built product, walks a named journey the way a user would, and returns structured output plus captures.
+`docs/features.md` maps each feature to its journey.
+`publish.py start` prints the driver when there is one.
+
+1. Find the features the task statement cites and their journeys in `docs/features.md`.
+2. Run `<driver> <journey> --out <directory outside the project or under .orchestrate/publish/>`.
+3. Read its output: every step it reports must have passed. A journey that fails is a finding for the caller, not something to capture around.
+4. Record the captures it wrote with `--journey <journey>`, and its structured output as a `transcript` when the steps themselves are the evidence.
+
+A screenshot of the final state shows that the product can be in that state.
+It does not show that the path to it works, which is what the journey records.
+If the change adds a feature no journey covers, the slice should have added the journey; say so under limits and pass `--no-journey` with the reason.
+
+## The behavior model
+
+When the plan drew a state chart for the slice, the tool renders it under Evidence from the task statement.
+Capture evidence for the transitions it shows, not only for the states: each arrow is a claim a reviewer can check against a recording or a journey step.
 If the project's verification plan lists UI or end-to-end tests as adopted, use their runner to produce the capture, so the evidence and the gate exercise the same path.
 
 ## Capturing well

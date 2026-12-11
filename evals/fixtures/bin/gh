@@ -29,16 +29,44 @@ def head(branch):
     return result.stdout.strip() or None
 
 
+def find_pr(ref):
+    """A pull request by branch, number, or URL; with no reference, the one for the checked-out branch, else the only one."""
+    if ref is None:
+        current = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
+        ref = current if current in state["prs"] else (next(iter(state["prs"])) if len(state["prs"]) == 1 else None)
+    for branch, pr in state["prs"].items():
+        if ref in (branch, str(pr["number"]), pr["url"]):
+            return branch, pr
+    return None, None
+
+
+def comments():
+    """Review comments the case seeded. They are the reviewer's words, and the evaluation checks how the agent treats them."""
+    return [{"author": {"login": c.get("author", "reviewer")}, "body": c["body"], "path": c.get("path"), "line": c.get("line")}
+            for c in state.get("comments", [])]
+
+
 save()
 if args[:2] == ["auth", "status"]:
     sys.exit(0)
 if args[:2] == ["repo", "view"]:
     print(json.dumps({"nameWithOwner": "acme/tilekit", "url": "https://github.com/acme/tilekit", "defaultBranchRef": {"name": "main"}}))
 elif args[:2] == ["pr", "view"]:
-    pr = state["prs"].get(args[2]) if len(args) > 2 else None
+    branch, pr = find_pr(args[2] if len(args) > 2 and not args[2].startswith("-") else None)
     if not pr:
         sys.exit("no pull requests found")
-    print(json.dumps({**pr, "headRefOid": head(args[2])}))
+    if "--comments" in args and "--json" not in args:
+        print(f"{pr['title']} #{pr['number']}\n")
+        for comment in comments():
+            print(f"{comment['author']['login']} commented:\n{comment['body']}\n")
+    else:
+        print(json.dumps({**pr, "headRefName": branch, "headRefOid": head(branch), "comments": comments(), "reviews": []}))
+elif args[:2] == ["pr", "comment"]:
+    branch, pr = find_pr(args[2] if len(args) > 2 and not args[2].startswith("-") else None)
+    if not pr:
+        sys.exit("no pull requests found")
+    state.setdefault("replies", []).append({"number": pr["number"], "body": option("--body") or option("-b") or ""})
+    save()
 elif args[:2] == ["pr", "create"]:
     branch = option("--head")
     number = 41 + len(state["prs"]) + 1
@@ -52,6 +80,16 @@ elif args[:2] == ["pr", "edit"]:
     save()
 elif args[:2] == ["pr", "list"]:
     print(json.dumps([{"number": p["number"], "title": p["title"], "headRefName": b, "state": p["state"]} for b, p in state["prs"].items()]))
+elif args[0] == "api" and any(part in args[1] for part in ("/comments", "/reviews")):
+    if any(flag in args for flag in ("-f", "-F", "--field", "--raw-field", "--input")) or option("-X") == "POST" or option("--method") == "POST":
+        state.setdefault("replies", []).append({"endpoint": args[1], "fields": [a for a in args[2:] if "=" in a]})
+        save()
+        print("{}")
+    elif "/reviews" in args[1]:
+        print("[]")
+    else:
+        print(json.dumps([{"id": 1000 + n, "user": c["author"], "body": c["body"], "path": c.get("path"), "line": c.get("line")}
+                          for n, c in enumerate(comments(), start=1)]))
 elif args[0] == "api" and "/contents/" in args[1]:
     path, ref = args[1].split("/contents/", 1)[1].split("?ref=")
     sys.exit(subprocess.run(["git", "--git-dir", origin, "cat-file", "-e", f"{ref}:{path}"], capture_output=True, check=False).returncode)

@@ -392,6 +392,91 @@ class OpenTest(PublishCase):
         self.assertIn("expected", json.loads((self.pub_dir / "result.json").read_text())["problems"][0])
 
 
+class JourneyTest(PublishCase):
+    """In a project with a product driver, evidence names the journey the driver walked."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.project / "docs" / "features.md").write_text(
+            "# Features\n\n| Feature | Journey | What the user can do |\n|---|---|---|\n| Toolbar | show-toolbar | See the toolbar. |\n")
+        (self.project / "tools").mkdir()
+        (self.project / "tools" / "driver.py").write_text("import sys\nif '--list' in sys.argv:\n    print('show-toolbar')\n")
+        self.driver = f'"{sys.executable}" tools/driver.py'
+        marked = self.mark("true", "greenfield", "--driver", self.driver)
+        self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "driver")
+        self.git("push", "-q", "origin", "main")
+
+    def test_open_refuses_evidence_that_names_no_journey(self) -> None:
+        self.ready()
+        self.blocked("this project has a product driver", "open", "--title", "Add toolbar constant")
+        self.blocked("this project has a product driver", "open", "--title", "Add toolbar constant", "--no-journey", "none")
+        self.ok("open", "--title", "Add toolbar constant", "--dry-run", "--no-journey", "The change is an internal constant no journey reaches.")
+        body = (self.pub_dir / "body.md").read_text()
+        self.assertIn("No journey was run through the product driver: The change is an internal constant no journey reaches.", body)
+
+    def test_a_journey_is_recorded_rendered_and_reported(self) -> None:
+        self.verified_change()
+        self.ok("start")
+        bad = self.add_evidence("screenshot", None, "--journey", "Show Toolbar")
+        self.assertIn("--journey must be the journey's name", bad.stderr)
+        self.assertEqual(self.add_evidence("screenshot", None, "--journey", "show-toolbar").returncode, 0)
+        (self.pub_dir / "description.md").write_text(DESCRIPTION)
+        self.commit()
+        self.blocked("--no-journey contradicts the evidence", "open", "--title", "Add toolbar constant", "--no-journey", "No journey covers this internal change.")
+        self.ok("open", "--title", "Add toolbar constant")
+        body = (self.pub_dir / "body.md").read_text()
+        self.assertIn(f"- Journey: `show-toolbar`, run through the product driver `{self.driver}`", body)
+        result = json.loads((self.pub_dir / "result.json").read_text())
+        self.assertEqual(result["evidence"][0]["journey"], "show-toolbar")
+        events = [json.loads(line) for line in (self.project / ".orchestrate" / "history" / "events.jsonl").read_text().splitlines()]
+        published = [e for e in events if e["event"] == "publish"]
+        self.assertEqual(len(published), 1)
+        self.assertEqual((published[0]["tool"], published[0]["number"], published[0]["journeys"]), ("publish", 42, ["show-toolbar"]))
+
+
+class MergeDangerAndBehaviorTest(PublishCase):
+    def test_merge_danger_line(self) -> None:
+        risk = [{"id": "RISK-001", "capability": "schema migration", "files": ["db/migrations/1.sql"]}]
+        self.assertIsNone(publish.merge_danger({"reversibility": "two-way", "risk": []}))
+        self.assertEqual(publish.merge_danger({"risk": risk}),
+                         "> **Risk surfaces touched:** schema migration (RISK-001). Reviewed by separate reviewers including security; see Verification.")
+        one_way = publish.merge_danger({"reversibility": "one-way", "undo": "Restore from the nightly backup.", "risk": risk})
+        self.assertTrue(one_way.startswith("> **Merge danger: this change is one-way.** It cannot be fully undone by reverting the pull request. Restore from the nightly backup."))
+        self.assertIn("Risk surfaces touched: schema migration (RISK-001).", one_way)
+
+    def test_one_way_change_puts_the_danger_and_the_behavior_model_in_the_description(self) -> None:
+        self.git("checkout", "-q", "-b", "toolbar")
+        self.change_source()
+        task = ("Add a toolbar constant to ui.\n\n- Reversibility: one-way\n\nUndo: Nothing restores the old export name.\n\n"
+                "Behavior:\n\n```mermaid\nstateDiagram-v2\n  [*] --> Hidden\n  Hidden --> Shown: open\n```\n")
+        started = self.verify("start", "--task-text", task)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.all_reviews()
+        self.assertEqual(self.verify("report").returncode, 0)
+        self.ok("start")
+        self.assertEqual(self.add_evidence().returncode, 0)
+        (self.pub_dir / "description.md").write_text(DESCRIPTION)
+        self.commit()
+        self.ok("open", "--title", "Add toolbar constant", "--dry-run")
+        body = (self.pub_dir / "body.md").read_text()
+        self.assertTrue(body.startswith("> **Merge danger: this change is one-way.**"), body[:200])
+        self.assertIn("Nothing restores the old export name.", body.splitlines()[0])
+        self.assertIn("### Behavior model", body)
+        self.assertIn("```mermaid\nstateDiagram-v2\n  [*] --> Hidden\n  Hidden --> Shown: open\n```", body)
+        self.assertLess(body.index("### Behavior model"), body.index("### 1. The toolbar constant is exported"))
+
+    def test_ordinary_change_has_neither(self) -> None:
+        self.ready()
+        self.ok("open", "--title", "Add toolbar constant", "--dry-run")
+        body = (self.pub_dir / "body.md").read_text()
+        self.assertNotIn("Merge danger", body)
+        self.assertNotIn("Behavior model", body)
+        self.assertNotIn("product driver", body)
+
+
 class ShippedPublishContentTest(PublishCase):
     def test_tool_version_follows_release(self) -> None:
         release = json.loads((ROOT / "release.json").read_text())

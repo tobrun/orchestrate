@@ -44,5 +44,14 @@
       "decision": "D-0010"
     }
   ],
-  "exceptions": []
+  "exceptions": [],
+  "risk": [
+    {
+      "id": "RISK-001",
+      "capability": "the gate every change passes",
+      "paths": [".github/workflows/*", "package.json"],
+      "why": "These files define what npm run verify and CI run and what the package exports; a small edit can switch a check off for every later change.",
+      "decision": "D-0014"
+    }
+  ]
 }

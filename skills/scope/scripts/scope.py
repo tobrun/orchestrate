@@ -9,7 +9,8 @@ Usage:
   scope.py start "TITLE"        create a plan from the template and make it current
   scope.py list                 every plan with its status
   scope.py status               the current plan and the next step
-  scope.py check                validate the plan and confirm the project is untouched
+  scope.py challenge            extract the slices for an independent challenge of the acceptance criteria
+  scope.py check                validate the plan and the challenge, and confirm the project is untouched
   scope.py invalidate P3        mark every decision that rests on P3 for re-evaluation
   scope.py approve              record the developer's approval
   scope.py rebaseline           accept the project's current files as the read-only baseline
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import fnmatch
 import hashlib
 import json
 import re
@@ -29,10 +31,20 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 PLANS_DIR = ".claude/plans"
 LEDGER = "docs/decisions.md"
+CONTRACT = "architecture.json"
+FEATURES = "docs/features.md"
+HISTORY_DIR = ".orchestrate/history"
+HISTORY_SCHEMA = "orchestrate-history/v1"
+CHALLENGE_SCHEMA = "orchestrate-scope-challenge/v1"
+CHALLENGE_PROBLEMS = ("not-observable", "no-concrete-value", "passes-when-broken", "other")
+INDEPENDENCE = ("subagent", "same-context")
+REVERSIBILITY = ("two-way", "one-way")
+# Fields the orchestrate skill moves after approval; they are not part of what was challenged.
+MOVING_FIELDS = ("status", "branch", "pr")
 SLICE_BUDGET = 400
 PLAN_STATUSES = ("draft", "approved")
 DECISION_STATUSES = ("proposed", "accepted", "needs-input", "invalidated")
@@ -59,6 +71,20 @@ def manifest(root: Path) -> dict[str, str] | None:
         if path.is_file():
             files[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
     return files
+
+
+def record(root: Path, event: str, **data: object) -> None:
+    """Append one event to the project's run history, which git ignores. History never fails a command."""
+    try:
+        directory = root / HISTORY_DIR
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / ".gitignore").write_text("*\n", encoding="utf-8")
+        entry = {"schema": HISTORY_SCHEMA, "at": datetime.datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z"),
+                 "tool": "scope", "event": event, **data}
+        with (directory / "events.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
 
 
 def slugify(text: str) -> str:
@@ -146,12 +172,81 @@ class Plan:
     def save(self) -> None:
         self.path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
 
+    def end(self, item: dict) -> int:
+        """The line after an item's last line: the next item or section, or the end of the file."""
+        later = [other["line"] for other in self.items.values() if other["line"] > item["line"]]
+        sections = [i for i, line in enumerate(self.lines) if i > item["line"] and line.startswith(("## ", "# "))]
+        return min(later + sections + [len(self.lines)])
+
+    def raw(self, item: dict) -> list[str]:
+        """An item's lines below its fields, fenced blocks included."""
+        return self.lines[item["last_field"] + 1: self.end(item)]
+
+    def files(self, item: dict) -> list[str]:
+        """The paths a slice's 'Files:' entry names: comma-separated on its line, or one per bullet below it."""
+        found: list[str] = []
+        collecting = False
+        for line in self.raw(item):
+            stripped = line.strip()
+            if stripped.startswith("Files:"):
+                collecting, stripped = True, stripped[len("Files:"):].strip()
+            elif collecting and stripped.startswith(("- ", "* ")):
+                stripped = stripped[2:].strip()
+            elif collecting and stripped:
+                break
+            if not collecting or not stripped:
+                continue
+            quoted = re.findall(r"`([^`]+)`", stripped)
+            for part in quoted or [chunk.strip().split()[0] for chunk in stripped.split(",") if chunk.strip()]:
+                path = part.strip().rstrip(".;:").removeprefix("./").rstrip("/")
+                if path and "{{" not in path:
+                    found.append(path)
+        return found
+
+    def slices_text(self) -> str:
+        """The Slices section as it was challenged: everything but the fields implementation moves."""
+        start = next((i for i, line in enumerate(self.lines) if line.rstrip() == "## Slices"), None)
+        if start is None:
+            return ""
+        end = next((i for i in range(start + 1, len(self.lines)) if self.lines[i].startswith(("## ", "# "))), len(self.lines))
+        kept = []
+        for line in self.lines[start:end]:
+            field = FIELD_RE.fullmatch(line.rstrip())
+            if not (field and field.group(1).strip().lower() in MOVING_FIELDS):
+                kept.append(line.rstrip())
+        return "\n".join(kept).strip() + "\n"
+
+    def slices_hash(self) -> str:
+        return hashlib.sha256(self.slices_text().encode()).hexdigest()
+
     def dependents(self, decision_id: str) -> list[str]:
         affected: list[str] = []
         for decision in self.of("P"):
             if any(ref == decision_id or ref in affected for ref in self.refs(decision, "depends on")):
                 affected.append(decision["id"])
         return affected
+
+
+def module_of(contract: dict, path: str) -> str | None:
+    modules = contract.get("modules") if isinstance(contract.get("modules"), dict) else {}
+    for name, module in modules.items():
+        for owned in module.get("paths", []) if isinstance(module, dict) else []:
+            if isinstance(owned, str) and (path == owned or path.startswith(owned.strip("/") + "/") or fnmatch.fnmatch(path, owned)):
+                return name
+    return None
+
+
+def feature_names(root: Path) -> set[str] | None:
+    """Feature names from the project's feature map, lowercased. None when the project has no map."""
+    path = root / FEATURES
+    if not path.is_file():
+        return None
+    names = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")] if line.startswith("|") else []
+        if len(cells) >= 2 and cells[0].lower() != "feature" and not re.fullmatch(r":?-+:?", cells[0]):
+            names.add(cells[0].strip("`").lower())
+    return names
 
 
 def check_plan(root: Path, plan: Plan) -> list[str]:
@@ -214,6 +309,12 @@ def check_plan(root: Path, plan: Plan) -> list[str]:
 
     if not slices:
         errors.append("the plan has no slices")
+    try:
+        contract = json.loads((root / CONTRACT).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        contract = {}
+    contract = contract if isinstance(contract, dict) else {}
+    features = feature_names(root)
     for item in slices:
         sid, fields = item["id"], item["fields"]
         for key in ("status", "depends on", "decisions", "size"):
@@ -231,6 +332,34 @@ def check_plan(root: Path, plan: Plan) -> list[str]:
             errors.append(f"{sid} is estimated at {size.group(1)} lines; split it, or add an 'Oversize reason' field (budget {SLICE_BUDGET})")
         if "Acceptance" not in " ".join(item["body"]):
             errors.append(f"{sid} has no 'Acceptance' criteria; they become the task statement for verification")
+        raw = plan.raw(item)
+        files = plan.files(item)
+        if not files:
+            errors.append(f"{sid} names no 'Files:'; list the paths it creates or changes, so parallel slices can be checked for overlap")
+        reversibility = fields.get("reversibility", "")
+        if reversibility not in REVERSIBILITY:
+            errors.append(f"{sid} needs a 'Reversibility' field of {' or '.join(REVERSIBILITY)}: can the change be undone after it merges and runs?")
+        elif not any(line.strip().startswith("Undo:") and line.strip()[5:].strip() for line in raw):
+            errors.append(f"{sid} has no 'Undo:' line; state how the change is rolled back, or for a one-way slice what cannot be undone")
+        if reversibility == "one-way" and not any(
+                plan.items[ref]["fields"].get("decided by", "").lower().startswith("human") for ref in plan.refs(item, "decisions") if ref in plan.items):
+            errors.append(f"{sid} is one-way and cites no decision the developer made; mark that decision needs-input, and cite it once it is 'Decided by: human'")
+        touched = sorted({m for m in (module_of(contract, f) for f in files) if m})
+        if len(touched) > 1 and not any(line.strip().startswith("Interface:") for line in raw):
+            errors.append(f"{sid} crosses modules ({', '.join(touched)}) and states no 'Interface:'; write the message, type, or signature the modules will share")
+        if features is not None:
+            cited = fields.get("features", "")
+            if not cited:
+                errors.append(f"{sid} needs a 'Features' field naming the features from {FEATURES} it changes, or 'none'")
+            for name in [] if cited.lower() in ("", "none") else [part.strip().strip("`") for part in cited.split(",")]:
+                if name.lower() not in features:
+                    errors.append(f"{sid} cites feature '{name}', which is not in {FEATURES}; add it to the map in this slice and list the file, or use its listed name")
+        behavior = next((i for i, line in enumerate(raw) if line.strip().startswith("Behavior:")), None)
+        if behavior is not None:
+            following = [line.strip() for line in raw[behavior + 1:] if line.strip()]
+            block = "\n".join(raw[behavior:])
+            if not following or not following[0].startswith("```mermaid") or "stateDiagram" not in block:
+                errors.append(f"{sid} has 'Behavior:' without a ```mermaid stateDiagram block below it; draw the states and transitions a user can observe")
 
     if plan.fields.get("status") == "approved":
         unsettled = [d["id"] for d in decisions if d["fields"].get("status") != "accepted"]
@@ -255,6 +384,46 @@ def baseline_errors(root: Path, plan: Plan) -> list[str]:
         return []
     shown = ", ".join(changed[:8]) + (" ..." if len(changed) > 8 else "")
     return [f"project files changed while scoping ({shown}); scoping is read-only. Undo your changes, or run 'rebaseline' if the developer made them"]
+
+
+def challenge_path(plan: Plan) -> Path:
+    return plan.path.with_suffix(".challenge.json")
+
+
+def challenge_errors(plan: Plan) -> list[str]:
+    """The acceptance criteria were challenged by a reader who saw only the slices, and every finding was answered."""
+    path = challenge_path(plan)
+    try:
+        result = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ["the acceptance criteria have not been challenged; run 'challenge' and give the printed file to a fresh subagent"]
+    except json.JSONDecodeError as exc:
+        return [f"{path.name} is not valid JSON: {exc}"]
+    if not isinstance(result, dict) or result.get("schema") != CHALLENGE_SCHEMA:
+        return [f"{path.name} must be an object with schema '{CHALLENGE_SCHEMA}'"]
+    if result.get("slices_hash") != plan.slices_hash():
+        return ["the slices changed since their criteria were challenged; run 'challenge' again on the current text"]
+    errors = []
+    if result.get("independence") not in INDEPENDENCE:
+        errors.append(f"{path.name}: independence must be one of {', '.join(INDEPENDENCE)}")
+    findings = result.get("findings")
+    if not isinstance(findings, list):
+        return errors + [f"{path.name}: findings must be a list, empty when every criterion holds up"]
+    for index, finding in enumerate(findings):
+        where = f"{path.name}: findings[{index}]"
+        if not isinstance(finding, dict):
+            errors.append(f"{where} must be an object")
+            continue
+        if finding.get("slice") not in plan.items:
+            errors.append(f"{where}.slice must name a slice in this plan")
+        if finding.get("problem") not in CHALLENGE_PROBLEMS:
+            errors.append(f"{where}.problem must be one of {', '.join(CHALLENGE_PROBLEMS)}")
+        for key in ("criterion", "note"):
+            if not isinstance(finding.get(key), str) or not finding[key].strip():
+                errors.append(f"{where}.{key} is required")
+        if not isinstance(finding.get("response"), str) or not finding["response"].strip():
+            errors.append(f"{where} on {finding.get('slice')} is unanswered: rewrite the criterion and challenge again, or add a 'response' saying why it stands")
+    return errors
 
 
 # ------------------------------------------------------------------------- commands
@@ -283,6 +452,8 @@ def next_step(root: Path, plan: Plan) -> str:
     errors = check_plan(root, plan) + baseline_errors(root, plan)
     if errors:
         return f"fix {len(errors)} problem(s) reported by 'check'"
+    if challenge_errors(plan):
+        return "run 'challenge', have a fresh subagent challenge the acceptance criteria, and settle what it reports"
     if statuses["needs-input"]:
         return f"the developer must answer {', '.join(statuses['needs-input'])}"
     if plan.fields.get("status") != "approved":
@@ -334,10 +505,24 @@ def cmd_status(root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_challenge(root: Path, args: argparse.Namespace) -> int:
+    path = plan_path(root, args)
+    plan = Plan(path)
+    if not plan.of("S"):
+        raise Blocked("the plan has no slices to challenge")
+    extract = path.with_suffix(".slices.md")
+    extract.write_text(plan.slices_text(), encoding="utf-8")
+    print(f"slices: {extract.relative_to(root)}")
+    print(f"slices_hash: {plan.slices_hash()}")
+    print(f"result: {challenge_path(plan).relative_to(root)}")
+    return 0
+
+
 def cmd_check(root: Path, args: argparse.Namespace) -> int:
     path = plan_path(root, args)
     plan = Plan(path)
     errors = [f"{path.name}: {e}" for e in check_plan(root, plan)] + baseline_errors(root, plan)
+    errors = errors or challenge_errors(plan)
     for error in errors:
         print(f"error: {error}", file=sys.stderr)
     if errors:
@@ -373,13 +558,15 @@ def cmd_invalidate(root: Path, args: argparse.Namespace) -> int:
         print(f"  {item['id']}: {item['title']}{started}")
     if was_approved:
         print("the plan is a draft again and needs the developer's approval")
+    record(root, "plan-invalidated", plan=plan.path.stem, decision=args.decision, invalidated=affected,
+           slices=[s["id"] for s in touched], was_approved=was_approved)
     return 0
 
 
 def cmd_approve(root: Path, args: argparse.Namespace) -> int:
     path = plan_path(root, args)
     plan = Plan(path)
-    if plan.fields.get("status") == "approved" and not check_plan(root, plan):
+    if plan.fields.get("status") == "approved" and not check_plan(root, plan) and not challenge_errors(plan):
         print(f"already approved: {path.relative_to(root)}")
         return 0
     plan.set_header("Status", "draft")  # Validate as a draft; approval is recorded only if everything holds.
@@ -387,6 +574,7 @@ def cmd_approve(root: Path, args: argparse.Namespace) -> int:
     open_items = [d["id"] for d in plan.of("P") if d["fields"].get("status") in ("needs-input", "invalidated")]
     if open_items:
         errors.append(f"{', '.join(open_items)} must be settled before the plan can be approved")
+    errors = errors or challenge_errors(plan)
     for error in errors:
         print(f"error: {error}", file=sys.stderr)
     if errors:
@@ -398,6 +586,14 @@ def cmd_approve(root: Path, args: argparse.Namespace) -> int:
     plan.set_header("Approved", datetime.date.today().isoformat())
     plan.save()
     print(f"approved: {path.relative_to(root)}")
+    try:
+        challenge = json.loads(challenge_path(plan).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        challenge = {}
+    record(root, "plan-approved", plan=path.stem, decisions=len(plan.of("P")), slices=len(plan.of("S")),
+           human_decisions=[d["id"] for d in plan.of("P") if d["fields"].get("decided by", "").lower().startswith("human")],
+           one_way=[s["id"] for s in plan.of("S") if s["fields"].get("reversibility") == "one-way"],
+           challenge_findings=len(challenge.get("findings") or []), challenge_independence=challenge.get("independence"))
     to_record = [d["id"] for d in plan.of("P") if d["fields"]["ledger"] == "yes"]
     if to_record:
         print(f"to be recorded in {LEDGER} by the orchestrate skill before the first slice starts: {', '.join(to_record)}")
@@ -422,7 +618,8 @@ def main() -> int:
     start.add_argument("title")
     start.set_defaults(run=cmd_start)
     for name, func, text in (("list", cmd_list, "every plan with its status"), ("status", cmd_status, "the current plan and the next step"),
-                             ("check", cmd_check, "validate the plan and confirm the project is untouched"),
+                             ("challenge", cmd_challenge, "extract the slices for an independent challenge of the acceptance criteria"),
+                             ("check", cmd_check, "validate the plan and the challenge, and confirm the project is untouched"),
                              ("approve", cmd_approve, "record the developer's approval"),
                              ("rebaseline", cmd_rebaseline, "accept the project's current files as the read-only baseline")):
         sub.add_parser(name, parents=[common], help=text).set_defaults(run=func)

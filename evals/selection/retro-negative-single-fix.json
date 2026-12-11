@@ -1,0 +1,25 @@
+{
+  "schema": "orchestrate-selection-case/v1",
+  "id": "selection-retro-negative-single-fix",
+  "prompt": "A reviewer pointed out, again, that the status line says 'zoom' where it should say 'zoom level'. Fix it.",
+  "available_skills": [
+    "scaffold",
+    "orchestrate",
+    "scope",
+    "verify",
+    "publish",
+    "retro"
+  ],
+  "expected": {
+    "select": [
+      "orchestrate"
+    ],
+    "skip": [
+      "scaffold",
+      "scope",
+      "verify",
+      "publish",
+      "retro"
+    ]
+  }
+}

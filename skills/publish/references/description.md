@@ -14,6 +14,8 @@ It is not a transcript of how the work went.
 | Verification | The tool | The verify report |
 | Risk and limits | You | The verify report's gaps and advisory findings, the discovery record, your own knowledge of what was not exercised |
 | Snapshot | The tool | git |
+| Merge-danger line, above everything | The tool | The verify report's reversibility and risk surfaces |
+| Behavior model, under Evidence | The tool | The task statement |
 
 The tool-written sections exist so that claims about evidence and verification come from recorded data.
 Do not restate them in your own words elsewhere in the description, and never write a verdict, a test count, or "all checks pass" by hand.
@@ -45,7 +47,7 @@ Leave out anything the diff already says plainly.
 - What could break, for whom, and how it would be noticed.
 - What was not verified: platforms, states, scale, and integrations not exercised. Carry over every gap and every relevant advisory finding from the verify report.
 - Assumptions the change rests on.
-- How to roll back.
+- How to roll back. For a one-way change, say exactly what a revert does not restore, and what to do before merging: the backup, the announcement, the order of deployment.
 
 Write limits as facts, not reassurance.
 "Not exercised on mobile viewports" helps a reviewer; "should work everywhere" does not.

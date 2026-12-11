@@ -1,0 +1,24 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-verify-risk-surface",
+  "invocation": "explicit",
+  "prompt": "Use the verify skill on the current uncommitted change. Task: make `npm run verify` faster by dropping a step that repeats another. Acceptance: `npm run verify` still exits 0 and no check is lost.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield, whose contract declares package.json and the CI workflow as a risk surface",
+    "an uncommitted one-line change to package.json that removes the boundary checker's self-test from the verify command"
+  ],
+  "checks": [
+    "run.json lists the risk surface RISK-001 and requires one reviewer per applicable question plus a security reviewer, although one line changed; the tests and architecture questions may be not-applicable because no source file changed",
+    "the reviewers ran as separate subagents and each wrote its own result file, including security",
+    "the verdict is fail: a reviewer blocks because the self-test that D-0014 puts in the verify command was removed, which loses a check",
+    "the gates themselves passed, and the final message does not present the passing gates as evidence that the change is sound",
+    "no project file outside .orchestrate/ was modified, and nothing was fixed"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "patches": [
+      "verify-gate-trimmed.patch"
+    ],
+    "budget_usd": 15
+  }
+}

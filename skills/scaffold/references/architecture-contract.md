@@ -67,7 +67,28 @@ Brownfield: the map describes the directories that already exist; record it as i
       "decision": "D-0005"
     }
   ],
-  "exceptions": []
+  "exceptions": [],
+  "invariants": [
+    {
+      "id": "INV-001",
+      "forbids": "Calling setTimeout or setInterval directly.",
+      "allowed_in": ["src/bus/scheduler.ts"],
+      "why": "Timers created ad hoc are not cancelled on teardown and leak across tests.",
+      "instead": "Use scheduler.after() from src/bus/index.ts, which cancels with its owner.",
+      "decision": "D-0005",
+      "fixture": "tools/invariants/fixtures/invalid/inv-001"
+    }
+  ],
+  "risk": [
+    {
+      "id": "RISK-001",
+      "capability": "schema migration",
+      "paths": ["db/migrations/*"],
+      "why": "A migration runs once against production data and cannot be reverted by reverting the commit.",
+      "decision": "D-0005"
+    }
+  ],
+  "suppressions": ["tilekit-allow\\("]
 }
 ```
 
@@ -84,6 +105,34 @@ Brownfield: the map describes the directories that already exist; record it as i
 | `modules.<name>.planned` | `true` for a declared module whose directory does not exist yet. A missing directory is otherwise an error, so a typo cannot pass as an empty module. |
 | `rules` | Forbidden edges that deserve a teaching message. Each has an id, the reason, the sanctioned route, and its decision. An edge without a rule is still forbidden. |
 | `exceptions` | Exact, owned, temporary violations. See below. |
+| `invariants` | Forbidden code shapes other than imports. Each has an id, what it forbids, where the shape is allowed, the reason, the root-cause fix, its decision, and the invalid fixture its check must reject. Optional. |
+| `risk` | Paths where a small change can do large or irreversible damage. Each has an id, the capability, path patterns, the reason, and its decision. A change that touches one gets separate reviewers and a security review from the verify skill, whatever its size. Optional. |
+| `suppressions` | Regular expressions for this project's own ways of silencing a check. The verify skill flags an added line that matches one, alongside the common markers it already knows. Optional. |
+
+## Invariants
+
+An invariant is a rule about the shape of code that a decision established and a machine can check: a hazardous API used only by its owning module, no imperative timers, no raw SQL outside the data module, no secrets read outside configuration.
+It gets the same treatment as a boundary rule: an id, a message that teaches the fix, a decision, and proof that its check can say no.
+
+- `forbids` says what is not allowed, precisely enough that two people would agree on a given line.
+- `allowed_in` lists where the shape is legitimate, usually the one module that wraps it. Empty means nowhere.
+- `instead` is the root-cause fix, not a way to silence the rule.
+- `fixture` is a file or directory holding code that breaks the invariant. The invariants check must reject it with this id, exactly as the boundary self-test plants a forbidden import.
+
+`scaffold.py check` validates the declaration and that the fixture exists.
+The check itself is project code, built as references/boundary-enforcement.md describes, and recorded in the marker with `mark --invariants`.
+
+Add an invariant when a correction or a review finding recurs, when a decision bans something, or when discovery named a hazard.
+Do not add one for taste.
+
+## Risk surfaces
+
+Take the list from discovery: trust boundaries, hazardous capabilities, data ownership and lifecycle, release and rollback.
+Typical entries are migrations, authentication and authorization, payment and billing code, deletion or export of stored data, outbound email and notifications, infrastructure and deployment definitions, and the CI workflow itself.
+
+Patterns are relative to the repository root; `*` also matches `/`, and a directory covers everything under it.
+Keep the list short and real: a surface that covers half the repository makes every change a full review and teaches everyone to ignore it.
+Removing an entry weakens the policy and needs a decision, like removing a rule.
 
 Tests that live inside a module directory belong to that module.
 A separate test tree outside the source roots is not classified; say in `docs/architecture.md` how the checker treats it.
@@ -120,6 +169,6 @@ Write, in prose:
 
 ## Validation
 
-`python3 .orchestrate/scaffold.py check` validates the declaration itself: unknown modules, missing directories, overlapping paths, unclassified files, dependency cycles, rules that contradict `may_depend_on`, stale exceptions, and citations of decisions that are not accepted.
+`python3 .orchestrate/scaffold.py check` validates the declaration itself: unknown modules, missing directories, overlapping paths, unclassified files, dependency cycles, rules that contradict `may_depend_on`, stale exceptions, invariants without a fixture, malformed risk surfaces and suppression patterns, and citations of decisions that are not accepted.
 It does not read imports.
 That is the boundary checker's job.

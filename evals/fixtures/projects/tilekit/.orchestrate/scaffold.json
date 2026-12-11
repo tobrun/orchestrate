@@ -1,19 +1,23 @@
 {
   "schema": "orchestrate-scaffold/v1",
-  "skill_version": "0.1.0",
+  "skill_version": "0.2.0",
   "mode": "greenfield",
   "completed_on": "2026-12-11",
   "paths": {
     "ledger": "docs/decisions.md",
+    "discovery": "docs/discovery.md",
     "architecture": "architecture.json",
     "architecture_doc": "docs/architecture.md",
     "verification_plan": "docs/verification.md",
     "agents": "AGENTS.md",
-    "tool": ".orchestrate/scaffold.py"
+    "tool": ".orchestrate/scaffold.py",
+    "features": "docs/features.md"
   },
   "commands": {
     "boundaries": "npm run boundaries",
     "boundaries_self_test": "npm run boundaries:self-test",
-    "verify": "npm run verify"
-  }
+    "verify": "npm run verify",
+    "driver": "npm run --silent drive --"
+  },
+  "tool_sha256": "7e639507d11383a08332df50eb6fb9c5ac6f3a2fa1838983fc1da9fb0b0cb40e"
 }

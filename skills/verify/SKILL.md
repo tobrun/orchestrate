@@ -10,7 +10,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, and a project set up by the scaffold skill. Reviewer independence needs a harness that can start subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Verify
@@ -48,8 +48,10 @@ python3 SKILL_ROOT/scripts/verify.py start --task <file>      # or --task-text "
 ```
 
 This confirms the project is scaffolded, pins the candidate by content hash, and writes `.orchestrate/verify/run.json`.
-The output lists the changed files and modules, the gate commands, the required reviewers, and an `attention` list of changes to evidence-producing surfaces, such as a deleted test or a widened contract.
-Review is scaled to risk: a change of at most 80 lines that leaves the ledger, the contract, and the evidence surfaces alone gets one `combined` reviewer for every question; anything larger or riskier gets one reviewer per question.
+The output lists the changed files and modules, the gate commands, the required reviewers, and an `attention` list of changes to evidence-producing surfaces: a deleted test, a widened contract, a new lint or type suppression, a skipped test, or a comment that excuses a shortcut.
+Review is scaled to risk, not only to size.
+A change of at most 80 lines that leaves the ledger, the contract, and the evidence surfaces alone gets one `combined` reviewer for every question; anything larger or riskier gets one reviewer per question.
+A change that touches a path the contract lists under `risk`, such as a migration or an authorization check, or whose task statement says `Reversibility: one-way`, always gets separate reviewers plus `security`, whatever its size; the tool decides this, not you.
 Pass `--review full` when the caller asks for the full review regardless of size.
 If it exits 3 with "not scaffolded", stop and tell the caller to run the scaffold skill.
 
@@ -61,14 +63,18 @@ Start the gates as a background subprocess:
 python3 SKILL_ROOT/scripts/verify.py gates
 ```
 
-It runs the project's boundary checker, its self-test, and the verify command from the scaffold marker, then two checks that need history: decisions were appended and not rewritten, and a contract change came with a new decision.
+It runs the project's boundary checker, its self-test, the invariants check when the marker records one, and the verify command from the scaffold marker, then two checks that need history: decisions were appended and not rewritten, and a contract change came with a new decision.
 Logs go to `.orchestrate/verify/`.
 
 While the gates run, read references/reviewers.md and start one fresh subagent per required reviewer, all in one batch so they run concurrently, in the background when the harness allows it so the caller stays free to talk to the developer.
 Give each exactly the brief from that reference: the rules, what may block, the result format, and its own section; the `combined` reviewer gets the section for each question in `review_questions`.
 Each reviewer writes its result to `.orchestrate/verify/reviews/<reviewer>.json`.
 
-Add an optional reviewer when the change earns it: `security` when it touches a trust boundary or a hazardous capability named in `docs/discovery.md`, and one per slow technique that `docs/verification.md` lists as adopted outside the verify command and that covers a changed module.
+Add an optional reviewer when the change earns it: `security` when it touches a trust boundary or a hazardous capability named in `docs/discovery.md` and the tool did not already require it, and one per slow technique that `docs/verification.md` lists as adopted outside the verify command and that covers a changed module.
+
+Reviewers that share the author's model share its blind spots.
+When the caller passed `--second-harness "<command>"` to `start`, run the `tests` reviewer through that command instead of as a subagent, with the same brief, and have it record its model; references/reviewers.md says how.
+This is optional and off by default.
 
 If the harness cannot start subagents, perform each review yourself, one at a time, rereading the inputs from disk for each, and record `"independence": "same-context"`.
 The report will say that independence was reduced.
@@ -107,7 +113,8 @@ Before delivering, confirm:
 
 ## Failure and recovery
 
-Every command is safe to repeat; `start` discards the previous run.
+Every command is safe to repeat; `start` discards the previous run's working files.
+What each run concluded is not discarded: `report` appends the verdict, the findings with their bases, and the reviewers' friction to `.orchestrate/history/events.jsonl`, which git ignores.
 If a gate command hangs, rerun `gates` with `--timeout`; a timeout is reported as blocked.
 If a reviewer subagent dies or returns a malformed result, start that reviewer again; do not write its result for it.
 If a reviewer and a gate disagree, report both; do not reconcile them.
@@ -121,6 +128,7 @@ Return to the caller:
 - For `fail`: the failed gates with their log paths, and each blocking finding with its evidence.
 - For `incomplete`: each gap and what would close it.
 - Advisory findings, separately, as suggestions that do not affect the verdict.
+- Friction the reviewers reported, for the caller to log.
 
 Do not fix anything, and do not soften the verdict.
 

@@ -10,7 +10,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, an authenticated GitHub CLI (gh), a GitHub remote named origin, and a project that the scaffold and verify skills have run on."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Publish
@@ -56,6 +56,7 @@ If it refuses because there is no verdict for the current code, stop and tell th
 Read references/evidence.md and follow it.
 For each acceptance criterion in the task statement, exercise the real product end to end and capture what a reviewer would see: a screenshot for a state, a recording for an interaction or a sequence.
 Capture to a path outside the project, or inside `.orchestrate/publish/`, so the verified code does not change.
+When `start` printed a `driver`, the project has a product driver: run the journey for each feature the task cites through it, capture what it produces, and pass `--journey <name>` when recording, so the evidence shows the path that was walked and not only where it ended.
 
 Record each capture:
 
@@ -67,7 +68,7 @@ python3 SKILL_ROOT/scripts/publish.py evidence --kind screenshot --file <path> \
   --boundary "<what this does not show>"
 ```
 
-Use `--before` to pair a screenshot with the same state on the base, and `--preview` to give a video an inline image or GIF.
+Use `--before` to pair a screenshot with the same state on the base, `--preview` to give a video an inline image or GIF, and `--journey` to name the driver journey that produced a capture.
 Look at every capture before recording it: it must show the claimed behavior, and it must not show a credential, a token, or personal data.
 
 A screenshot or a video is the expected evidence.
@@ -80,6 +81,7 @@ Read references/description.md.
 Write `.orchestrate/publish/description.md` from assets/description.md.
 You write intent, what changed, how to review it, and risk and limits.
 The tool writes the evidence, verification, and snapshot sections from recorded data, so that those cannot drift from what was actually run.
+It also writes two things you must not write by hand: a merge-danger line at the top when the verify report says the change is one-way or touches a declared risk surface, and the behavior model from the task statement when the plan drew one.
 If the repository has its own pull request template, keep its required sections as well.
 
 ### 4. Commit the candidate
@@ -95,6 +97,8 @@ Do not change any file while committing; the tool compares the committed tree wi
 python3 SKILL_ROOT/scripts/publish.py open --title "<title>" --dry-run   # renders .orchestrate/publish/body.md, pushes nothing
 python3 SKILL_ROOT/scripts/publish.py open --title "<title>"             # add --base <branch> or --draft when needed
 ```
+
+In a project with a product driver, `open` refuses when no evidence names a journey, unless `--no-journey "<reason>"` says why no journey covers the change.
 
 Read the dry-run body once, as the reviewer would, before the real run.
 The real run pushes the branch, commits the evidence files to `orchestrate-evidence/<branch>` without touching the working tree, opens the pull request or updates the one already open for the branch, and then checks the result on GitHub.
@@ -114,6 +118,7 @@ An image that does not render is not evidence.
 
 Every command is safe to repeat.
 `start` discards the previous run's evidence, and `open` updates an existing pull request instead of opening a second one.
+Each `open` appends its outcome to `.orchestrate/history/events.jsonl`, which git ignores.
 If the code changes after `start`, every command refuses; verify again, then start again, because evidence of older code is stale.
 If the push is rejected because the remote branch moved, stop and report it; do not force.
 If the pull request was created and the post-check failed, the URL is in `.orchestrate/publish/result.json` with the problems; fix them and run `open` again.

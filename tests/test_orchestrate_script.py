@@ -21,9 +21,12 @@ def decision(number: int, depends: str = "none", status: str = "accepted", ledge
             "**Recommendation:** Do it.\n\n<details><summary>Alternatives considered</summary>\n\n- Other: lost.\n\n</details>\n\n")
 
 
-def slice_(number: int, depends: str = "none", decisions: str = "P1", status: str = "planned") -> str:
-    return (f"### S{number}: Slice {number}\n\n- Status: {status}\n- Depends on: {depends}\n- Decisions: {decisions}\n- Size: ~120\n\n"
-            "Acceptance:\n\n- The toolbar constant equals 1.\n\n")
+def slice_(number: int, depends: str = "none", decisions: str = "P1", status: str = "planned", reversibility: str | None = "two-way",
+           files: str | None = None) -> str:
+    files = f"src/ui/slice{number}.ts" if files is None else files
+    reversible = f"- Reversibility: {reversibility}\n" if reversibility else ""
+    return (f"### S{number}: Slice {number}\n\n- Status: {status}\n- Depends on: {depends}\n- Decisions: {decisions}\n- Size: ~120\n{reversible}\n"
+            f"Acceptance:\n\n- The toolbar constant equals 1.\n\nFiles: {files}\n\nUndo: Revert the pull request.\n\n")
 
 
 def plan(decisions: str | None = None, slices: str | None = None, status: str = "approved") -> str:
@@ -96,9 +99,12 @@ class StatusTest(OrchestrateCase):
         self.plan_file = self.project / ".claude" / "plans" / "toolbar-constant.md"
         import re
         text = self.plan_file.read_text()
-        for pattern, value in ((r"- Ledger: \{\{.*?\}\}", "- Ledger: no"), (r"- Size: ~\{\{.*?\}\}", "- Size: ~100"), (r"- Decisions: \{\{.*?\}\}", "- Decisions: P1"), (r"\{\{.*?\}\}", "text")):
+        for pattern, value in ((r"- Ledger: \{\{.*?\}\}", "- Ledger: no"), (r"- Size: ~\{\{.*?\}\}", "- Size: ~100"), (r"- Decisions: \{\{.*?\}\}", "- Decisions: P1"),
+                               (r"- Reversibility: \{\{.*?\}\}", "- Reversibility: two-way"), (r"\{\{.*?\}\}", "text")):
             text = re.sub(pattern, value, text)
         self.plan_file.write_text(text)
+        from test_scope_script import write_challenge
+        write_challenge(self.plan_file)
         self.assertIn("the plan is a draft", self.good("status"))
         self.bad("the plan is not approved", "slice", "S1", "in-progress")
         approved = run("approve")
@@ -179,6 +185,134 @@ class SliceTest(OrchestrateCase):
         self.bad("S9 is not a slice in this plan", "slice", "S9", "in-progress", code=3)
         self.write_plan(plan(slices=slice_(1, status="started")))
         self.bad("S1 has status 'started'", "slice", "S1", "in-progress", code=3)
+
+
+class ParallelAndReversibilityTest(OrchestrateCase):
+    def test_independent_slices_on_the_same_files_cannot_run_together(self) -> None:
+        self.write_plan(plan(slices=slice_(1, files="src/ui/toolbar.ts, src/ui/index.ts") + slice_(2, files="`src/ui`") + slice_(3, files="src/render/frame.ts")))
+        self.good("slice", "S1", "in-progress")
+        self.bad("S2 cannot run in parallel: S1 is in progress and also touches src/ui", "slice", "S2", "in-progress", code=3)
+        self.assertEqual(self.fields("S2")["status"], "planned")
+        self.good("slice", "S3", "in-progress")
+        task = (self.project / ".orchestrate" / "work" / self.slug / "S3-task.md").read_text()
+        self.assertIn("## Sibling slices open at the same time", task)
+        self.assertIn("- S1 [in-progress] Slice 1: src/ui/toolbar.ts, src/ui/index.ts", task)
+
+    def test_a_dependency_orders_two_slices_that_share_files(self) -> None:
+        self.assertTrue(orchestrate.paths_overlap("src/ui", "src/ui/toolbar.ts"))
+        self.assertTrue(orchestrate.paths_overlap("src/ui/*.ts", "src/ui/toolbar.ts"))
+        self.assertFalse(orchestrate.paths_overlap("src/ui", "src/ui2/toolbar.ts"))
+        self.write_plan(plan(slices=slice_(1, files="src/ui/toolbar.ts") + slice_(2, "S1", files="src/ui/toolbar.ts") + slice_(3, "S2", files="src/ui/toolbar.ts")))
+        parsed = orchestrate.Plan(self.plan_file)
+        self.assertTrue(orchestrate.depends_on(parsed, parsed.items["S3"], "S1"))
+        self.assertFalse(orchestrate.depends_on(parsed, parsed.items["S1"], "S3"))
+
+    def test_a_slice_cannot_start_without_reversibility(self) -> None:
+        self.write_plan(plan(slices=slice_(1, reversibility=None)))
+        self.bad("S1 has no 'Reversibility' of two-way or one-way", "slice", "S1", "in-progress")
+        self.assertEqual(self.fields("S1")["status"], "planned")
+
+    def test_a_one_way_slice_needs_a_decision_the_developer_made(self) -> None:
+        self.write_plan(plan(slices=slice_(1, reversibility="one-way")))
+        self.bad("S1 is one-way", "slice", "S1", "in-progress")
+        self.write_plan(plan(decision(1).replace("- Decided by: agent", "- Decided by: human (tester)"), slice_(1, reversibility="one-way")))
+        self.good("slice", "S1", "in-progress")
+        task = (self.project / ".orchestrate" / "work" / self.slug / "S1-task.md").read_text()
+        self.assertIn("Reversibility: one-way", task)
+        self.assertIn("Undo: Revert the pull request.", task)
+
+    def test_merging_lists_the_verdicts_that_went_stale(self) -> None:
+        self.write_plan(plan(slices=slice_(1, status="published") + slice_(2, "S1", status="verified") + slice_(3, status="published") + slice_(4)))
+        out = self.good("slice", "S1", "merged")
+        self.assertIn("the base moved; these verdicts now describe a stale base:", out)
+        self.assertIn("S2 [verified] stacked on S1: retarget it to the default branch, rebase, then 'slice S2 in-progress', verify, and publish again", out)
+        self.assertIn("S3 [published] independent: rebase it on the default branch", out)
+        self.assertNotIn("S4", out)
+
+
+class HistoryAndStatsTest(OrchestrateCase):
+    def events(self) -> list[dict]:
+        return orchestrate.load_history(self.project)
+
+    def test_transitions_sizes_and_logs_are_recorded(self) -> None:
+        self.write_plan(plan())
+        self.good("slice", "S1", "in-progress")
+        self.good("size")
+        self.good("log", "--kind", "correction", "--importance", "high", "--title", "Use the bus, not a direct call", "--note", "Said twice.")
+        self.good("log", "--kind", "friction", "--importance", "low", "--title", "Test command undocumented", "--note", "Cost ten minutes.")
+        events = self.events()
+        self.assertEqual([e["event"] for e in events], ["slice", "size", "log", "log"])
+        self.assertEqual({e["schema"] for e in events}, {orchestrate.HISTORY_SCHEMA})
+        self.assertEqual((events[0]["plan"], events[0]["slice"], events[0]["previous"], events[0]["status"], events[0]["reversibility"]),
+                         (self.slug, "S1", "planned", "in-progress", "two-way"))
+        self.assertEqual([e["kind"] for e in events[2:]], ["correction", "friction"])
+        self.assertNotIn(".orchestrate/history", self.git("status", "--porcelain", "--untracked-files=all"))
+        out = self.good("stats")
+        self.assertIn("developer corrections logged: 1; friction reports: 1", out)
+        self.assertIn("deferred findings by kind: correction 1, friction 1", out)
+
+    def test_a_damaged_history_line_is_skipped(self) -> None:
+        history = self.project / ".orchestrate" / "history"
+        history.mkdir(parents=True)
+        good = {"schema": orchestrate.HISTORY_SCHEMA, "event": "log", "kind": "friction"}
+        (history / "events.jsonl").write_text(json.dumps(good) + '\nnot json\n[1]\n{"schema": "other/v1", "event": "log"}\n')
+        self.assertEqual(self.events(), [good])
+        self.assertIn("history: 1 event(s)", self.good("stats", "--all"))
+
+    def test_stats_fold_the_history_per_slice(self) -> None:
+        def report(slice_id: str, verdict: str, plan_slug: str = "toolbar-constant", **extra) -> dict:
+            return {"event": "verify-report", "verdict": verdict, "task_source": f".orchestrate/work/{plan_slug}/{slice_id}-task.md", **extra}
+        finding = {"reviewer": "tests", "basis": "criterion", "summary": "No test."}
+        events = [
+            report("S1", "fail", blocking=[finding], friction=[{"reviewer": "spec", "text": "x"}]),
+            report("S1", "incomplete"),
+            report("S1", "pass", advisory=[{"reviewer": "spec", "summary": "Name."}], reviews=[{"reviewer": "combined", "independence": "same-context"}]),
+            report("S2", "pass"),
+            report("S3", "fail", blocking=[finding, {"reviewer": "security", "basis": "security", "summary": "Leak."}]),
+            report("S3", "fail", blocking=[finding]),
+            report("S1", "fail", plan_slug="other"),
+            {"event": "verify-report", "verdict": "pass", "task_source": None},
+            {"event": "log", "plan": "toolbar-constant", "kind": "correction"},
+            {"event": "log", "plan": "other", "kind": "correction"},
+            {"event": "size", "plan": "toolbar-constant", "over": True},
+            {"event": "size", "plan": "toolbar-constant", "over": False},
+            {"event": "slice", "plan": "toolbar-constant", "slice": "S2", "status": "published", "pr": "https://github.com/acme/tilekit/pull/42"},
+            {"event": "publish", "number": 42, "url": "https://github.com/acme/tilekit/pull/42", "draft": False},
+            {"event": "publish", "number": 42, "url": "https://github.com/acme/tilekit/pull/42", "draft": False},
+            {"event": "publish", "number": 7, "url": "https://github.com/acme/tilekit/pull/7", "draft": True},
+        ]
+        stats = orchestrate.gather_stats(events, "toolbar-constant")
+        self.assertEqual((stats["verifications"], stats["slices_verified"], stats["first_pass"], stats["repairs"], stats["incomplete"]), (6, 3, 1, 3, 1))
+        self.assertEqual(stats["slices"]["toolbar-constant S1"], {"verifications": 3, "first_verdict": "fail", "passed": True, "repairs": 1})
+        self.assertEqual(stats["stuck"], ["toolbar-constant S3"])
+        self.assertEqual(stats["blocking_by_basis"], {"criterion": 3, "security": 1})
+        self.assertEqual((stats["advisory"], stats["same_context_reviews"], stats["corrections"], stats["friction"]), (1, 1, 1, 1))
+        self.assertEqual((stats["size_checks"], stats["size_overruns"]), (2, 1))
+        self.assertEqual(stats["pull_requests"], {42: {"url": "https://github.com/acme/tilekit/pull/42", "draft": False, "updates": 1}})
+        everything = orchestrate.gather_stats(events, None)
+        self.assertEqual((everything["verifications"], everything["slices_verified"], everything["corrections"]), (8, 5, 2))
+        self.assertEqual(sorted(everything["pull_requests"]), [7, 42])
+        self.assertIn("unplanned work", everything["slices"])
+
+    def test_stats_command_reads_the_history_and_counts_review_comments(self) -> None:
+        self.write_plan(plan())
+        self.assertIn("nothing recorded yet", self.good("stats"))
+        history = self.project / ".orchestrate" / "history"
+        history.mkdir(parents=True, exist_ok=True)
+        lines = [{"event": "verify-report", "verdict": "fail", "task_source": f".orchestrate/work/{self.slug}/S1-task.md", "blocking": [{"basis": "regression"}]},
+                 {"event": "verify-report", "verdict": "pass", "task_source": f".orchestrate/work/{self.slug}/S1-task.md"},
+                 {"event": "slice", "plan": self.slug, "slice": "S1", "status": "published", "pr": "https://github.com/acme/tilekit/pull/42"},
+                 {"event": "publish", "number": 42, "url": "https://github.com/acme/tilekit/pull/42", "draft": False}]
+        (history / "events.jsonl").write_text("".join(json.dumps({"schema": orchestrate.HISTORY_SCHEMA, **line}) + "\n" for line in lines))
+        out = self.good("stats", "--comments")
+        self.assertIn("first-pass verify: 0 of 1", out)
+        self.assertIn("repairs: 1 in total", out)
+        self.assertIn("blocking findings by basis: regression 1", out)
+        self.assertIn("pull requests published: 1", out)
+        self.assertIn("#42:", out)
+        data = json.loads(self.good("stats", "--json"))
+        self.assertEqual(data["plan"], self.slug)
+        self.assertEqual(data["slices"][f"{self.slug} S1"]["repairs"], 1)
 
 
 class SizeAndBacklogTest(OrchestrateCase):

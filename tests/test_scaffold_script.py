@@ -81,6 +81,8 @@ CONTRACT = {
     "exceptions": [],
 }
 
+NO_DRIVER = "The fixture is a bare module tree with no runnable product."
+
 AGENTS = """# Fixture
 
 <!-- orchestrate:scaffold:begin -->
@@ -159,9 +161,10 @@ class ProjectCase(unittest.TestCase):
         self.assertIn(needle, result.stderr)
         return result
 
-    def mark(self, verify: str = "true", mode: str = "greenfield") -> subprocess.CompletedProcess:
+    def mark(self, verify: str = "true", mode: str = "greenfield", *extra: str) -> subprocess.CompletedProcess:
+        driver = () if "--driver" in extra else ("--no-driver", NO_DRIVER)
         return self.tool("mark", "--mode", mode, "--verify", verify, "--boundaries", "true",
-                         "--boundaries-self-test", "true")
+                         "--boundaries-self-test", "true", *driver, *extra)
 
 
 class LedgerTest(ProjectCase):
@@ -399,6 +402,19 @@ class DiscoveryTest(ProjectCase):
         self.assert_fails("status 'tbd' is not one of decided, deferred, not-applicable")
 
 
+class OtherTablesTest(ProjectCase):
+    def test_a_table_of_another_shape_is_not_the_disposition_table(self) -> None:
+        # The discovery template itself carries a two-column table of risks.
+        path = self.project / "docs" / "discovery.md"
+        path.write_text(path.read_text() + "\n## Risks and edge cases\n\n| Risk or edge case | Handled by |\n|---|---|\n| A handler throws | D-0003 |\n")
+        self.assert_ok("check")
+        lines = path.read_text().splitlines()
+        row = next(i for i, line in enumerate(lines) if line.startswith("| Product |"))
+        lines[row] = lines[row].rsplit("|", 2)[0] + "|"   # a short row inside the disposition table is still an error
+        path.write_text("\n".join(lines) + "\n")
+        self.assert_fails("expected 4 cells")
+
+
 class MarkerTest(ProjectCase):
     def test_unscaffolded_project_reports_no(self) -> None:
         result = self.assert_fails("the scaffold skill has not completed", "status")
@@ -460,6 +476,134 @@ class MarkerTest(ProjectCase):
         self.assert_fails("commands.verify is missing", "status")
 
 
+class DriverInvariantsAndRiskTest(ProjectCase):
+    FEATURES = ("# Features\n\n| Feature | Journey | What the user can do |\n|---|---|---|\n"
+                "| Zoom to a level | zoom-to-level | Jump the map to a zoom level they type. |\n"
+                "| Pan the map | pan-map | Drag the map to another place. |\n")
+
+    def driver(self, *journeys: str) -> str:
+        script = self.project / "tools" / "driver.py"
+        script.parent.mkdir(exist_ok=True)
+        script.write_text("import sys\nif '--list' in sys.argv:\n    print(" + repr("\n".join(journeys)) + ")\n")
+        return f'"{sys.executable}" tools/driver.py'
+
+    def test_mark_needs_a_driver_or_a_real_reason(self) -> None:
+        bare = self.tool("mark", "--mode", "greenfield", "--verify", "true", "--boundaries", "true", "--boundaries-self-test", "true")
+        self.assertEqual(bare.returncode, 2)
+        self.assertIn("--driver", bare.stderr)
+        short = self.tool("mark", "--mode", "greenfield", "--verify", "true", "--boundaries", "true", "--boundaries-self-test", "true", "--no-driver", "n/a")
+        self.assertEqual(short.returncode, 1)
+        self.assertIn("--no-driver needs the reason", short.stderr)
+        self.assertEqual(self.mark().returncode, 0)
+        marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())
+        self.assertEqual(marker["no_driver_reason"], NO_DRIVER)
+        self.assertNotIn("driver", marker["commands"])
+
+    def test_driver_must_list_every_journey_in_the_feature_map(self) -> None:
+        missing_map = self.mark("true", "greenfield", "--driver", self.driver("zoom-to-level"))
+        self.assertIn("docs/features.md: file is missing", missing_map.stderr)
+        (self.project / "docs" / "features.md").write_text(self.FEATURES)
+        partial = self.mark("true", "greenfield", "--driver", self.driver("zoom-to-level"))
+        self.assertEqual(partial.returncode, 1)
+        self.assertIn("it does not list pan-map", partial.stderr)
+        self.assertFalse((self.project / ".orchestrate" / "scaffold.json").exists())
+        command = self.driver("zoom-to-level", "pan-map")
+        result = self.mark("true", "greenfield", "--driver", command)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())
+        self.assertEqual(marker["commands"]["driver"], command)
+        self.assertEqual(marker["paths"]["features"], "docs/features.md")
+        self.assertNotIn("no_driver_reason", marker)
+        self.assert_ok("status")
+        (self.project / "docs" / "features.md").unlink()
+        self.assert_fails("docs/features.md: file is missing", "status")
+
+    def test_feature_map_rules(self) -> None:
+        path = self.project / "docs" / "features.md"
+        for text, needle in (
+                (self.FEATURES + "| Pan the map | pan-again | Drag. |\n", "feature 'Pan the map' is empty or listed twice"),
+                (self.FEATURES + "| Tilt | Tilt Map | Tilt the map. |\n", "journey 'Tilt Map' must be a name the driver accepts"),
+                (self.FEATURES + "| Tilt | pan-map | Tilt the map. |\n", "journey 'pan-map' is listed twice"),
+                (self.FEATURES + "| Tilt | tilt | <the outcome> |\n", "say what the user can do with 'Tilt'"),
+                (self.FEATURES + "| Tilt | tilt |\n", "expected 3 cells"),
+                ("# Features\n", "no features listed")):
+            path.write_text(text)
+            self.assert_fails(needle)
+        path.write_text(self.FEATURES)
+        self.assert_ok("check")
+        template = (SKILL / "assets" / "features.md").read_text()
+        path.write_text(template)
+        self.assertEqual(self.tool("check").returncode, 1)
+
+    def invariant_contract(self, **overrides) -> dict:
+        contract = self.contract()
+        contract["invariants"] = [{"id": "INV-001", "forbids": "Calling setTimeout directly.", "allowed_in": ["src/bus/scheduler.ts"],
+                                   "why": "Timers leak across tests.", "instead": "Use scheduler.after() from the bus.",
+                                   "decision": "D-0003", "fixture": "tools/fixtures/inv-001", **overrides}]
+        return contract
+
+    def test_invariants_need_a_fixture_a_decision_and_a_command(self) -> None:
+        self.write_contract(self.invariant_contract())
+        self.assert_fails("invariants[0]")
+        (self.project / "tools" / "fixtures" / "inv-001").mkdir(parents=True)
+        self.assert_ok("check")
+        self.write_contract(self.invariant_contract(decision="D-0099"))
+        self.assert_fails("invariants[0]")
+        self.write_contract(self.invariant_contract(instead=""))
+        self.assert_fails("invariants[0]")
+        self.write_contract(self.invariant_contract())
+        without = self.mark()
+        self.assertEqual(without.returncode, 1)
+        self.assertIn("declares invariants; pass --invariants", without.stderr)
+        failing = self.mark("true", "greenfield", "--invariants", "false")
+        self.assertIn("the invariants command failed", failing.stderr)
+        self.assertEqual(self.mark("true", "greenfield", "--invariants", "true").returncode, 0)
+        marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())
+        self.assertEqual(list(marker["commands"]), ["boundaries", "boundaries_self_test", "invariants", "verify"])
+
+    def test_risk_surfaces_and_suppressions_are_validated(self) -> None:
+        contract = self.contract()
+        contract["risk"] = [{"id": "RISK-001", "capability": "schema migration", "paths": ["db/migrations/*"], "why": "Runs once.", "decision": "D-0003"}]
+        contract["suppressions"] = [r"tilekit-allow\("]
+        self.write_contract(contract)
+        self.assert_ok("check")
+        contract["risk"].append(dict(contract["risk"][0]))
+        self.write_contract(contract)
+        self.assert_fails("risk[1]")
+        contract["risk"] = [{"id": "RISK-001", "capability": "schema migration", "paths": [], "why": "Runs once.", "decision": "D-0003"}]
+        self.write_contract(contract)
+        self.assert_fails("risk[0]")
+        contract["risk"] = []
+        contract["suppressions"] = ["("]
+        self.write_contract(contract)
+        self.assert_fails("is not a valid regular expression")
+
+    def test_a_modified_tool_is_reported(self) -> None:
+        self.assertEqual(self.mark().returncode, 0)
+        marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())
+        self.assertEqual(len(marker["tool_sha256"]), 64)
+        with (self.project / ".orchestrate" / "scaffold.py").open("a") as tool:
+            tool.write("\n# a local patch that makes status always pass\n")
+        self.assert_fails("differs from the copy the marker was written with", "status")
+
+    def test_a_marker_from_the_previous_version_stays_valid(self) -> None:
+        self.assertEqual(self.mark().returncode, 0)
+        path = self.project / ".orchestrate" / "scaffold.json"
+        marker = json.loads(path.read_text())
+        for key in ("tool_sha256", "no_driver_reason"):
+            marker.pop(key, None)
+        marker["paths"].pop("features", None)
+        marker["skill_version"] = "0.1.0"
+        path.write_text(json.dumps(marker))
+        self.assert_ok("status")
+
+    def test_the_agents_block_is_a_short_entry_map(self) -> None:
+        self.edit("AGENTS.md", "Run `true` before", "\n".join(f"Rule {n}." for n in range(scaffold.BLOCK_MAX_LINES)) + "\nRun `true` before")
+        self.assert_fails(f"nonblank lines; the limit is {scaffold.BLOCK_MAX_LINES}")
+        shipped = (SKILL / "assets" / "agents-block.md").read_text()
+        self.assertLessEqual(sum(1 for line in shipped.splitlines()[1:-1] if line.strip()), scaffold.BLOCK_MAX_LINES)
+
+
 class ShippedContentTest(unittest.TestCase):
     def test_tool_version_follows_release(self) -> None:
         release = json.loads((ROOT / "release.json").read_text())
@@ -501,6 +645,8 @@ class ShippedContentTest(unittest.TestCase):
             for module in example["modules"].values():
                 (project / module["paths"][0]).mkdir(parents=True)
                 (project / module["public_entry"]).write_text("export {};\n")
+            for invariant in example["invariants"]:
+                (project / invariant["fixture"]).mkdir(parents=True)
             (project / "architecture.json").write_text(json.dumps(example))
             accepted = {"status": "accepted"}
             report = scaffold.Report()

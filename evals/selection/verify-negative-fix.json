@@ -1,13 +1,14 @@
 {
   "schema": "orchestrate-selection-case/v1",
   "id": "selection-verify-negative-fix",
-  "prompt": "The boundary checker is failing on src/ui/toolbar.ts. Fix it.",
+  "prompt": "The checks all pass, but the initial status line in src/ui/ui.ts reads 'no frame yet' and should read 'No frame yet'. Fix it.",
   "available_skills": [
     "scaffold",
     "orchestrate",
     "scope",
     "verify",
-    "publish"
+    "publish",
+    "retro"
   ],
   "expected": {
     "select": [
@@ -17,7 +18,8 @@
       "scaffold",
       "scope",
       "verify",
-      "publish"
+      "publish",
+      "retro"
     ]
   }
 }

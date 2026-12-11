@@ -18,16 +18,25 @@ Everything outside the block belongs to the project and is never changed by this
 4. If it exists without the markers, append the block at the end.
 5. If the markers exist, replace what is between them.
 
-The block must state, in this order:
+The block states, in this order:
 
-- The decision ledger and the discovery record: where they are, that the ledger is read before changing code, how to add a decision, and how to handle a conflict and a cascade.
-- The architecture: the module table, that `architecture.json` is the only policy, the order of change (decision, then contract, then code), and that boundary failures are fixed by taking the sanctioned route.
-- Verification: the single verify command, the boundary command, and the table of adopted techniques with their commands.
-- The scaffold marker: how to check that the project is scaffolded.
+- That the project is scaffolded, and the command that confirms it.
+- That every change goes through the orchestrate skill when it is installed, however small. An agent asked for a quick fix reads this file before it reads any skill description, so this is the line that routes the work.
+- The single verify command, and that it must exit 0.
+- The three stop conditions: a conflict with or a gap in the ledger, a check that could only pass by being weakened, and work that would rest on something unsettled.
+- A table of pointers: the ledger, the discovery record, the contract with its explanation, the verification plan, the feature map, and the backlog.
+- The order of an architecture change, and the public-entry rule.
 
-Keep the block short.
-It is an entry map; detail stays in `docs/decisions.md`, `docs/discovery.md`, `docs/architecture.md`, and `docs/verification.md`.
-Do not copy the list of allowed dependencies into prose beyond the one-line summary per module, because a second list drifts.
+Delete the feature-map row when the project has no `docs/features.md`, and the backlog row is harmless before the file exists.
+
+Keep the block an entry map.
+`scaffold.py check` fails a block of more than 30 nonblank lines.
+Every agent reads this file on every task, so each line is paid for on every task, and a long block buries the three lines that matter.
+The module table, the technique table, and the detailed procedures live in `docs/architecture.md`, `docs/verification.md`, and `docs/decisions.md`, where an agent reads them when the task touches them.
+A rule that a machine can check belongs in a check, not here: the boundary checker's message already teaches the sanctioned route at the moment it is needed.
+Do not copy the list of allowed dependencies into prose, because a second list drifts.
+
+Project-specific working agreements go outside the block, in a section the project owns.
 
 ## Other instruction files
 

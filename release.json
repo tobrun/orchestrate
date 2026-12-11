@@ -9,10 +9,10 @@
     {
       "name": "orchestrate",
       "display_name": "Orchestrate",
-      "version": "0.1.0",
-      "description": "Agentic orchestration: scaffold a project, then research, plan, implement, verify, and publish work as small pull requests",
+      "version": "0.2.0",
+      "description": "Agentic orchestration: scaffold a project, then research, plan, implement, verify, and publish work as small pull requests, and learn from each run",
       "category": "Productivity",
-      "skills": ["scaffold", "orchestrate", "scope", "verify", "publish"]
+      "skills": ["scaffold", "orchestrate", "scope", "verify", "publish", "retro"]
     }
   ]
 }

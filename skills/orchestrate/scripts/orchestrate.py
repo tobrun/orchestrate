@@ -3,8 +3,8 @@
 
 The plan is written and approved by the scope skill, as .claude/plans/<slug>.md. This tool reads
 that plan, refuses to start work the developer has not approved, guards each slice transition with
-the verify and publish results, and keeps deferred findings out of the way of the current goal.
-Standard library only.
+the verify and publish results, keeps deferred findings out of the way of the current goal, and
+reports what the run history says about the work. Standard library only.
 
 Usage:
   orchestrate.py status                     where the work stands and the next action
@@ -13,6 +13,8 @@ Usage:
   orchestrate.py log --kind K --importance I --title T --note N [--where PATH:LINE]
                                             defer a finding without touching tracked files
   orchestrate.py backlog-sync               move deferred findings into docs/backlog.md
+  orchestrate.py stats [--all] [--comments] [--json]
+                                            what the run history shows: repairs, first-pass rate, findings by basis
 
 Every command accepts --root (default: current directory) and --plan SLUG (default: the current plan).
 Exit codes: 0 success, 1 a check failed, 2 usage error, 3 blocked.
@@ -30,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 PLANS_DIR = ".claude/plans"
 WORK_DIR = ".orchestrate/work"
@@ -41,16 +43,22 @@ PUBLISH_RESULT = ".orchestrate/publish/result.json"
 LEDGER = "docs/decisions.md"
 BACKLOG = "docs/backlog.md"
 CONTRACT = "architecture.json"
+HISTORY_DIR = ".orchestrate/history"
+HISTORY = ".orchestrate/history/events.jsonl"
+HISTORY_SCHEMA = "orchestrate-history/v1"
 
 SLICE_BUDGET = 400
 SLICE_STATUSES = ("planned", "in-progress", "verified", "published", "merged")
-KINDS = ("design-flaw", "optimization", "tech-debt", "test-gap", "question", "follow-up", "learning")
+KINDS = ("design-flaw", "optimization", "tech-debt", "test-gap", "question", "follow-up", "learning", "friction", "correction")
+REVERSIBILITY = ("two-way", "one-way")
+OPEN_STATUSES = ("in-progress", "verified", "published")
 IMPORTANCE = ("high", "medium", "low")
 LOCKFILES = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "Cargo.lock", "go.sum", "poetry.lock", "Gemfile.lock", "*.lock")
 
 ITEM_RE = re.compile(r"^### ([PS])(\d+): (\S.*)$")
 FIELD_RE = re.compile(r"^- ([A-Za-z][A-Za-z ]*): ?(.*)$")
 BACKLOG_RE = re.compile(r"^## B-(\d{4,}): ", re.M)
+TASK_SOURCE_RE = re.compile(r"^\.orchestrate/work/([^/]+)/(S\d+)-task\.md$")
 
 BACKLOG_HEADER = """# Backlog
 
@@ -88,6 +96,36 @@ def read_json(path: Path) -> dict | None:
     except (FileNotFoundError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def record(root: Path, event: str, **data: object) -> None:
+    """Append one event to the project's run history, which git ignores. History never fails a command."""
+    try:
+        directory = root / HISTORY_DIR
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / ".gitignore").write_text("*\n", encoding="utf-8")
+        entry = {"schema": HISTORY_SCHEMA, "at": datetime.datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z"),
+                 "tool": "orchestrate", "event": event, **data}
+        with (directory / "events.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry) + "\n")
+    except OSError:
+        pass
+
+
+def load_history(root: Path) -> list[dict]:
+    events = []
+    try:
+        lines = (root / HISTORY).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return events
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("schema") == HISTORY_SCHEMA:
+            events.append(event)
+    return events
 
 
 def scaffolded(root: Path) -> bool:
@@ -199,6 +237,61 @@ class Plan:
         self.path.write_text("\n".join(self.lines) + "\n", encoding="utf-8")
 
 
+def slice_files(plan: Plan, item: dict) -> list[str]:
+    """The paths a slice's 'Files:' entry names: comma-separated on its line, or one per bullet below it."""
+    found: list[str] = []
+    collecting = False
+    for line in plan.lines[item["last_field"] + 1: next_item_line(plan, item)]:
+        stripped = line.strip()
+        if stripped.startswith("Files:"):
+            collecting, stripped = True, stripped[len("Files:"):].strip()
+        elif collecting and stripped.startswith(("- ", "* ")):
+            stripped = stripped[2:].strip()
+        elif collecting and stripped:
+            break
+        if not collecting or not stripped:
+            continue
+        quoted = re.findall(r"`([^`]+)`", stripped)
+        for part in quoted or [chunk.strip().split()[0] for chunk in stripped.split(",") if chunk.strip()]:
+            path = part.strip().rstrip(".;:").removeprefix("./").rstrip("/")
+            if path and "{{" not in path:
+                found.append(path)
+    return found
+
+
+def paths_overlap(first: str, second: str) -> bool:
+    def covers(outer: str, inner: str) -> bool:
+        return outer == inner or inner.startswith(outer + "/") or fnmatch.fnmatch(inner, outer)
+    return covers(first, second) or covers(second, first)
+
+
+def depends_on(plan: Plan, item: dict, other: str) -> bool:
+    """True when the slice depends on the other one, directly or through another slice."""
+    seen, queue = set(), plan.refs(item, "depends on")
+    while queue:
+        ref = queue.pop()
+        if ref == other:
+            return True
+        if ref not in seen and ref in plan.items:
+            seen.add(ref)
+            queue += plan.refs(plan.items[ref], "depends on")
+    return False
+
+
+def overlaps(plan: Plan, item: dict) -> list[str]:
+    """Slices in progress at the same time that touch the same files with no 'Depends on' ordering the two."""
+    mine, problems = slice_files(plan, item), []
+    for other in plan.of("S"):
+        if other["id"] == item["id"] or other["fields"].get("status") != "in-progress":
+            continue
+        if depends_on(plan, item, other["id"]) or depends_on(plan, other, item["id"]):
+            continue
+        shared = sorted({a for a in mine for b in slice_files(plan, other) if paths_overlap(a, b)})
+        if shared:
+            problems.append(f"{other['id']} is in progress and also touches {', '.join(shared[:5])}")
+    return problems
+
+
 def plan_errors(root: Path, plan: Plan) -> list[str]:
     """What must hold before and while slices are implemented. The scope skill validates the rest."""
     errors: list[str] = []
@@ -227,6 +320,12 @@ def plan_errors(root: Path, plan: Plan) -> list[str]:
                 errors.append(f"{sid} refers to {ref}, which is not in this plan")
         if status == "planned":
             continue
+        reversibility = item["fields"].get("reversibility", "").split()[0:1]
+        if reversibility not in ([value] for value in REVERSIBILITY):
+            errors.append(f"{sid} has no 'Reversibility' of {' or '.join(REVERSIBILITY)}; revise the plan through the scope skill")
+        elif reversibility == ["one-way"] and not any(
+                plan.items[ref]["fields"].get("decided by", "").lower().startswith("human") for ref in plan.refs(item, "decisions") if ref in plan.items):
+            errors.append(f"{sid} is one-way and cites no decision the developer made; a change that cannot be undone needs a decision with 'Decided by: human'")
         if unrecorded:
             errors.append(f"{sid} is {status} but {', '.join(unrecorded)} is not yet recorded in {LEDGER}; record it and write the id into the 'Ledger' field")
         for ref in plan.refs(item, "depends on"):
@@ -319,6 +418,11 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
         plan.set(args.slice, "Branch", result["branch"])
         plan.set(args.slice, "PR", result["url"])
 
+    if target == "in-progress":
+        clashes = overlaps(plan, item)
+        if clashes:
+            raise Blocked(f"{args.slice} cannot run in parallel: {'; '.join(clashes)}. Finish that slice first, or have the scope skill order them with 'Depends on'")
+
     plan.set(args.slice, "Status", target)
     errors = plan_errors(root, plan)
     if errors:
@@ -326,17 +430,34 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
             print(f"error: {plan.path.name}: {error}", file=sys.stderr)
         return 1
     plan.save()
+    item = plan.items[args.slice]
+    record(root, "slice", plan=plan.path.stem, slice=args.slice, title=item["title"], previous=current, status=target,
+           reversibility=item["fields"].get("reversibility"), pr=item["fields"].get("pr"))
 
     if target == "in-progress":
         cited = [plan.items[ref] for ref in plan.refs(item, "decisions")]
-        task = [f"# {item['title']}", "", *plan.lines[item["last_field"] + 1: next_item_line(plan, item)], "", "## Decisions this slice implements", ""]
+        task = [f"# {item['title']}", "", f"Reversibility: {item['fields'].get('reversibility', 'two-way')}", "",
+                *plan.lines[item["last_field"] + 1: next_item_line(plan, item)], "", "## Decisions this slice implements", ""]
         for decision in cited:
             task += [f"### {decision['id']}: {decision['title']}", "", *plan.lines[decision["last_field"] + 1: next_item_line(plan, decision)], ""]
+        siblings = [other for other in plan.of("S") if other["id"] != args.slice and other["fields"].get("status") in OPEN_STATUSES]
+        if siblings:
+            task += ["## Sibling slices open at the same time", "",
+                     "These are not merged yet. A choice here that contradicts one of them is a finding, even when the two merge cleanly.", ""]
+            task += [f"- {other['id']} [{other['fields']['status']}] {other['title']}: {', '.join(slice_files(plan, other)) or 'files not listed'}" for other in siblings]
         path = state_dir(root) / plan.path.stem / f"{args.slice}-task.md"
         path.parent.mkdir(exist_ok=True)
         path.write_text("\n".join(task).rstrip() + "\n", encoding="utf-8")
         print(f"task statement for verification: {path.relative_to(root)}")
     print(f"{args.slice}: {current} -> {target}")
+    if target == "merged":
+        stale = [other for other in plan.of("S") if other["fields"].get("status") in ("verified", "published")]
+        if stale:
+            print("the base moved; these verdicts now describe a stale base:")
+        for other in stale:
+            how = (f"stacked on {args.slice}: retarget it to the default branch, rebase" if depends_on(plan, other, args.slice)
+                   else "independent: rebase it on the default branch")
+            print(f"  {other['id']} [{other['fields']['status']}] {how}, then 'slice {other['id']} in-progress', verify, and publish again")
     return 0
 
 
@@ -365,6 +486,7 @@ def cmd_size(root: Path, args: argparse.Namespace) -> int:
     for rel, n in sorted(counted.items(), key=lambda kv: -kv[1])[:10]:
         print(f"  {n:5d}  {rel}")
     print(f"{total} changed line(s) against {args.base}; budget {args.budget} (lock files, ignored paths and {BACKLOG} not counted)")
+    record(root, "size", plan=plan_slug(root, args), lines=total, budget=args.budget, over=total > args.budget)
     if total > args.budget:
         print("over budget: split the slice at a seam that can be reviewed and verified on its own", file=sys.stderr)
         return 1
@@ -382,6 +504,8 @@ def cmd_log(root: Path, args: argparse.Namespace) -> int:
         "title": args.title.strip(), "where": (args.where or "").strip() or None, "note": args.note.strip(), "found_in": found_in,
     })
     save_inbox(root, items)
+    record(root, "log", plan=plan_slug(root, args), slice=args.slice, kind=args.kind, importance=args.importance,
+           title=args.title.strip(), where=(args.where or "").strip() or None, note=args.note.strip())
     print(f"deferred ({len(items)} waiting for backlog-sync): {args.title.strip()}")
     return 0
 
@@ -405,6 +529,115 @@ def cmd_backlog_sync(root: Path, args: argparse.Namespace) -> int:
     path.write_text(text, encoding="utf-8")
     save_inbox(root, [])
     print(f"wrote {len(items)} entr{'y' if len(items) == 1 else 'ies'} to {BACKLOG}; commit it with the current slice")
+    return 0
+
+
+def gather_stats(events: list[dict], plan: str | None) -> dict:
+    """Fold the history into the numbers that say whether the harness is working. With a plan, only that plan's work."""
+    slices: dict[str, list[dict]] = {}
+    for event in events:
+        if event.get("event") != "verify-report":
+            continue
+        source = TASK_SOURCE_RE.match(str(event.get("task_source") or ""))
+        key = f"{source.group(1)} {source.group(2)}" if source else "unplanned work"
+        if plan is None or (source and source.group(1) == plan):
+            slices.setdefault(key, []).append(event)
+    mine = [e for e in events if plan is None or e.get("plan") == plan]
+    reports = [e for group in slices.values() for e in group]
+    by_basis: dict[str, int] = {}
+    for report in reports:
+        for finding in report.get("blocking") or []:
+            by_basis[str(finding.get("basis"))] = by_basis.get(str(finding.get("basis")), 0) + 1
+    per_slice = {}
+    for key, group in slices.items():
+        verdicts = [g.get("verdict") for g in group]
+        before_pass = verdicts[:verdicts.index("pass")] if "pass" in verdicts else verdicts
+        per_slice[key] = {"verifications": len(group), "first_verdict": verdicts[0], "passed": "pass" in verdicts,
+                          "repairs": sum(v == "fail" for v in before_pass)}
+    logs = [e for e in mine if e.get("event") == "log"]
+    kinds: dict[str, int] = {}
+    for entry in logs:
+        kinds[str(entry.get("kind"))] = kinds.get(str(entry.get("kind")), 0) + 1
+    published = {}
+    for event in events:
+        if event.get("event") == "publish" and event.get("number") is not None:
+            published[event["number"]] = {"url": event.get("url"), "draft": bool(event.get("draft")), "updates": published.get(event["number"], {}).get("updates", -1) + 1}
+    if plan is not None:
+        urls = {e.get("pr") for e in mine if e.get("event") == "slice" and e.get("pr")}
+        published = {n: p for n, p in published.items() if p["url"] in urls}
+    sizes = [e for e in mine if e.get("event") == "size"]
+    return {
+        "plan": plan,
+        "slices": per_slice,
+        "verifications": len(reports),
+        "slices_verified": len(per_slice),
+        "first_pass": sum(1 for s in per_slice.values() if s["first_verdict"] == "pass"),
+        "repairs": sum(s["repairs"] for s in per_slice.values()),
+        "stuck": sorted(k for k, s in per_slice.items() if s["repairs"] >= 2 and not s["passed"]),
+        "blocking_by_basis": dict(sorted(by_basis.items(), key=lambda kv: -kv[1])),
+        "advisory": sum(len(r.get("advisory") or []) for r in reports),
+        "incomplete": sum(r.get("verdict") == "incomplete" for r in reports),
+        "same_context_reviews": sum(1 for r in reports for v in r.get("reviews") or [] if v.get("independence") == "same-context"),
+        "reviewer_friction": sum(len(r.get("friction") or []) for r in reports),
+        "logged": kinds,
+        "corrections": kinds.get("correction", 0),
+        "friction": kinds.get("friction", 0) + sum(len(r.get("friction") or []) for r in reports),
+        "size_checks": len(sizes),
+        "size_overruns": sum(bool(e.get("over")) for e in sizes),
+        "pull_requests": published,
+    }
+
+
+def human_comments(root: Path, number: object) -> int | None:
+    """Review comments and review bodies on a pull request, counted through the GitHub CLI. None when it cannot be read."""
+    try:
+        result = subprocess.run(["gh", "pr", "view", str(number), "--json", "comments,reviews"], cwd=root, capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return None
+    return len(data.get("comments") or []) + sum(1 for review in data.get("reviews") or [] if str(review.get("body") or "").strip())
+
+
+def cmd_stats(root: Path, args: argparse.Namespace) -> int:
+    events = load_history(root)
+    plan = None if args.all else plan_slug(root, args)
+    stats = gather_stats(events, plan)
+    if args.comments:
+        for number, pull in stats["pull_requests"].items():
+            pull["human_comments"] = human_comments(root, number)
+    if args.json:
+        print(json.dumps(stats, indent=2))
+        return 0
+    print(f"history: {len(events)} event(s) in {HISTORY}; scope: {'every plan' if plan is None else plan}")
+    if not events:
+        print("nothing recorded yet; the verify, publish, scope, and orchestrate tools append to the history as they run")
+        return 0
+    verified = stats["slices_verified"]
+    print(f"verifications: {stats['verifications']} across {verified} slice(s); {stats['incomplete']} incomplete")
+    print(f"first-pass verify: {stats['first_pass']} of {verified}")
+    print(f"repairs: {stats['repairs']} in total" + (f"; stuck after two repairs: {', '.join(stats['stuck'])}" if stats["stuck"] else ""))
+    for key, entry in stats["slices"].items():
+        print(f"  {key}: {entry['verifications']} verification(s), {entry['repairs']} repair(s), {'passed' if entry['passed'] else 'not passed'}")
+    basis = ", ".join(f"{name} {count}" for name, count in stats["blocking_by_basis"].items()) or "none"
+    print(f"blocking findings by basis: {basis}")
+    print(f"advisory findings: {stats['advisory']}; reviews in the author's context: {stats['same_context_reviews']}")
+    print(f"developer corrections logged: {stats['corrections']}; friction reports: {stats['friction']}")
+    print(f"size checks over budget: {stats['size_overruns']} of {stats['size_checks']}")
+    logged = ", ".join(f"{kind} {count}" for kind, count in sorted(stats["logged"].items())) or "none"
+    print(f"deferred findings by kind: {logged}")
+    pulls = stats["pull_requests"]
+    print(f"pull requests published: {len(pulls)}")
+    if args.comments:
+        known = [p["human_comments"] for p in pulls.values() if p.get("human_comments") is not None]
+        for number, pull in pulls.items():
+            count = pull.get("human_comments")
+            print(f"  #{number}: {'comments not readable' if count is None else f'{count} review comment(s)'}")
+        print(f"pull requests with no review comment: {sum(1 for c in known if c == 0)} of {len(known)} readable")
     return 0
 
 
@@ -434,6 +667,11 @@ def main() -> int:
     log.add_argument("--slice", help="the slice during which it was found")
     log.set_defaults(run=cmd_log)
     sub.add_parser("backlog-sync", parents=[common], help="move deferred findings into docs/backlog.md").set_defaults(run=cmd_backlog_sync)
+    stats = sub.add_parser("stats", parents=[common], help="what the run history shows about this work")
+    stats.add_argument("--all", action="store_true", help="every plan in the project, not only the current one")
+    stats.add_argument("--comments", action="store_true", help="also count review comments per pull request through the GitHub CLI")
+    stats.add_argument("--json", action="store_true", help="print the numbers as JSON")
+    stats.set_defaults(run=cmd_stats)
 
     args = parser.parse_args()
     root = Path(args.root).resolve()

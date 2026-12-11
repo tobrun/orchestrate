@@ -34,8 +34,9 @@
     "boundaries:test": "node --test tools/boundaries/check.test.ts",
     "boundaries:self-test": "node tools/boundaries/self-test.ts",
     "smoke": "npm run build && node tools/smoke/smoke.mjs",
+    "drive": "node tools/driver/drive.mjs",
     "scaffold:check": "python3 .orchestrate/scaffold.py check",
-    "verify": "npm run lint && npm run typecheck && npm run boundaries && npm run boundaries:test && npm run boundaries:self-test && npm test && npm run smoke && npm run scaffold:check"
+    "verify": "npm run lint && npm run typecheck && npm run boundaries && npm run boundaries:test && npm run boundaries:self-test && npm test && npm run smoke && npm run drive -- --all && npm run scaffold:check"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",

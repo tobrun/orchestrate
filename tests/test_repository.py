@@ -13,6 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+VERSION = json.loads((ROOT / "release.json").read_text())["packages"][0]["version"]
+
+
 def run(*args: str, cwd: Path = ROOT) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, *args], cwd=cwd, capture_output=True, text=True)
 
@@ -79,7 +82,7 @@ class ValidatorRejectsBrokenInputTest(unittest.TestCase):
         self.assertIn(needle, result.stderr)
 
     def test_unquoted_metadata_version(self) -> None:
-        self.mutate_skill('version: "0.1.0"', "version: 0.1")
+        self.mutate_skill(f'version: "{VERSION}"', "version: 0.1")
         self.assert_validation_error("must be a quoted string")
 
     def test_duplicate_frontmatter_key(self) -> None:
@@ -100,7 +103,7 @@ class ValidatorRejectsBrokenInputTest(unittest.TestCase):
 
     def test_version_drift_from_release(self) -> None:
         release = self.repo / "release.json"
-        release.write_text(release.read_text().replace('"0.1.0"', '"0.2.0"'))
+        release.write_text(release.read_text().replace(f'"{VERSION}"', '"9.9.9"'))
         self.assert_validation_error("!= release.json")
         result = run("scripts/build_wrappers.py", "--check", cwd=self.repo)
         self.assertEqual(result.returncode, 1)
