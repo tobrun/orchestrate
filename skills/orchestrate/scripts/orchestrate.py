@@ -8,7 +8,8 @@ reports what the run history says about the work. Standard library only.
 
 Usage:
   orchestrate.py status                     where the work stands and the next action
-  orchestrate.py slice S1 STATUS            move a slice: in-progress, verified, published, merged
+  orchestrate.py slice S1 STATUS [--direct] move a slice: in-progress, verified, published, merged
+                                            --direct: you implement a small two-way slice yourself, with no subagent
   orchestrate.py size [--base REF]          changed lines against the slice budget
   orchestrate.py log --kind K --importance I --title T --note N [--where PATH:LINE]
                                             defer a finding without touching tracked files
@@ -32,7 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 PLANS_DIR = ".claude/plans"
 WORK_DIR = ".orchestrate/work"
@@ -48,6 +49,11 @@ HISTORY = ".orchestrate/history/events.jsonl"
 HISTORY_SCHEMA = "orchestrate-history/v1"
 
 SLICE_BUDGET = 400
+# A slice this small is cheaper to implement in the conversation that already holds the plan than to brief out.
+# The verify skill uses the same number for the change that one combined reviewer can judge.
+DIRECT_LIMIT = 80
+REPAIR_LIMIT = 2
+IMPLEMENTERS = ("orchestrator", "subagent")
 SLICE_STATUSES = ("planned", "in-progress", "verified", "published", "merged")
 KINDS = ("design-flaw", "optimization", "tech-debt", "test-gap", "question", "follow-up", "learning", "friction", "correction")
 REVERSIBILITY = ("two-way", "one-way")
@@ -292,6 +298,27 @@ def overlaps(plan: Plan, item: dict) -> list[str]:
     return problems
 
 
+def size_estimate(item: dict) -> int | None:
+    match = re.match(r"~?(\d+)", item["fields"].get("size", ""))
+    return int(match.group(1)) if match else None
+
+
+def direct_problems(plan: Plan, item: dict) -> list[str]:
+    """Why the orchestrator may not implement this slice itself. Empty when it may."""
+    problems = []
+    size = size_estimate(item)
+    if size is None:
+        problems.append("it has no 'Size' estimate")
+    elif size > DIRECT_LIMIT:
+        problems.append(f"it is estimated at {size} changed lines, above the {DIRECT_LIMIT} a direct slice may have")
+    if item["fields"].get("reversibility", "").split()[0:1] != ["two-way"]:
+        problems.append("it is not two-way")
+    busy = [other["id"] for other in plan.of("S") if other["id"] != item["id"] and other["fields"].get("status") == "in-progress"]
+    if busy:
+        problems.append(f"{', '.join(busy)} is in progress, and two slices at once need a worktree and a subagent each")
+    return problems
+
+
 def plan_errors(root: Path, plan: Plan) -> list[str]:
     """What must hold before and while slices are implemented. The scope skill validates the rest."""
     errors: list[str] = []
@@ -351,7 +378,9 @@ def next_action(root: Path, plan: Plan | None, waiting: int) -> str:
         status = item["fields"]["status"]
         blocked = [r for r in plan.refs(item, "depends on") if plan.items[r]["fields"]["status"] in ("planned", "in-progress")]
         if status == "planned" and not blocked:
-            return f"implement: start {item['id']} ({item['title']}) with 'slice {item['id']} in-progress'"
+            how = (f"; it is small and two-way, so you may implement it yourself with 'slice {item['id']} in-progress --direct'"
+                   if not direct_problems(plan, item) else "")
+            return f"implement: start {item['id']} ({item['title']}) with 'slice {item['id']} in-progress'{how}"
         if status == "in-progress":
             return f"implement: finish {item['id']}, run 'backlog-sync', run the verify skill, then 'slice {item['id']} verified'"
         if status == "verified":
@@ -380,14 +409,32 @@ def cmd_status(root: Path, args: argparse.Namespace) -> int:
         print(f"plan: {plan.path.relative_to(root)} [{plan.fields.get('status', '?')}]")
         for decision in plan.of("P"):
             print(f"  {decision['id']} [{decision['fields'].get('status', '?')}] {decision['title']}")
+        events = load_history(root)
+        repairs = gather_stats(events, plan.path.stem)["slices"]
         for item in plan.of("S"):
             extra = f" {item['fields']['pr']}" if item["fields"].get("pr") else ""
+            if item["fields"].get("status") == "in-progress":
+                extra += spent(events, plan.path.stem, item, repairs.get(f"{plan.path.stem} {item['id']}", {}).get("repairs", 0))
             print(f"  {item['id']} [{item['fields'].get('status', '?')}] {item['title']}{extra}")
     else:
         print("plan: none")
     print(f"deferred findings not yet in {BACKLOG}: {waiting}")
     print(f"next: {next_action(root, plan, waiting)}")
     return 0
+
+
+def spent(events: list[dict], plan: str, item: dict, repairs: int) -> str:
+    """What an open slice has used so far, so the work can be paced: who implements it, the time since it started, and its repairs."""
+    started = next((e.get("at") for e in reversed(events) if e.get("event") == "slice" and e.get("plan") == plan
+                    and e.get("slice") == item["id"] and e.get("status") == "in-progress"), None)
+    parts = [f"implemented by {'you' if item['fields'].get('implementer') == 'orchestrator' else 'a subagent'}"]
+    try:
+        began = datetime.datetime.strptime(str(started), "%Y-%m-%dT%H:%M:%S%z")
+        parts.append(f"{int((datetime.datetime.now().astimezone() - began).total_seconds() // 60)} min since it started")
+    except ValueError:
+        pass
+    parts.append(f"{repairs} of {REPAIR_LIMIT} repairs used" + ("; stop and bring the finding to the developer" if repairs >= REPAIR_LIMIT else ""))
+    return f" ({'; '.join(parts)})"
 
 
 def cmd_slice(root: Path, args: argparse.Namespace) -> int:
@@ -403,6 +450,8 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
     if SLICE_STATUSES.index(target) != SLICE_STATUSES.index(current) + 1 and not (target == "in-progress" and current in ("verified", "published")):
         raise Blocked(f"{args.slice} is {current}; it cannot move to {target}")
 
+    if args.direct and target != "in-progress":
+        raise Blocked("--direct says who implements a slice, so it goes with 'in-progress' only")
     if target == "verified":
         report = read_json(root / VERIFY_REPORT)
         if not report or report.get("verdict") != "pass":
@@ -422,6 +471,15 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
         clashes = overlaps(plan, item)
         if clashes:
             raise Blocked(f"{args.slice} cannot run in parallel: {'; '.join(clashes)}. Finish that slice first, or have the scope skill order them with 'Depends on'")
+        if args.direct:
+            problems = direct_problems(plan, item)
+            if problems:
+                raise Blocked(f"{args.slice} goes to a subagent: {'; '.join(problems)}. Start it without --direct")
+        direct = [other["id"] for other in plan.of("S") if other["id"] != args.slice and other["fields"].get("status") == "in-progress"
+                  and other["fields"].get("implementer") == "orchestrator"]
+        if direct:
+            raise Blocked(f"you are implementing {', '.join(direct)} yourself in this working tree; finish it before another slice starts")
+        plan.set(args.slice, "Implementer", "orchestrator" if args.direct else "subagent")
 
     plan.set(args.slice, "Status", target)
     errors = plan_errors(root, plan)
@@ -432,7 +490,7 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
     plan.save()
     item = plan.items[args.slice]
     record(root, "slice", plan=plan.path.stem, slice=args.slice, title=item["title"], previous=current, status=target,
-           reversibility=item["fields"].get("reversibility"), pr=item["fields"].get("pr"))
+           reversibility=item["fields"].get("reversibility"), pr=item["fields"].get("pr"), implementer=item["fields"].get("implementer"))
 
     if target == "in-progress":
         cited = [plan.items[ref] for ref in plan.refs(item, "decisions")]
@@ -449,6 +507,8 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
         path.parent.mkdir(exist_ok=True)
         path.write_text("\n".join(task).rstrip() + "\n", encoding="utf-8")
         print(f"task statement for verification: {path.relative_to(root)}")
+        if args.direct:
+            print("you implement this slice yourself; the verify skill's reviewers stay separate subagents, so do not pass them your reasoning")
     print(f"{args.slice}: {current} -> {target}")
     if target == "merged":
         stale = [other for other in plan.of("S") if other["fields"].get("status") in ("verified", "published")]
@@ -548,12 +608,17 @@ def gather_stats(events: list[dict], plan: str | None) -> dict:
     for report in reports:
         for finding in report.get("blocking") or []:
             by_basis[str(finding.get("basis"))] = by_basis.get(str(finding.get("basis")), 0) + 1
+    implementers = {f"{e.get('plan')} {e.get('slice')}": e.get("implementer") for e in events
+                    if e.get("event") == "slice" and e.get("status") == "in-progress" and e.get("implementer") in IMPLEMENTERS}
     per_slice = {}
     for key, group in slices.items():
         verdicts = [g.get("verdict") for g in group]
         before_pass = verdicts[:verdicts.index("pass")] if "pass" in verdicts else verdicts
         per_slice[key] = {"verifications": len(group), "first_verdict": verdicts[0], "passed": "pass" in verdicts,
-                          "repairs": sum(v == "fail" for v in before_pass)}
+                          "repairs": sum(v == "fail" for v in before_pass), "implementer": implementers.get(key)}
+    by_implementer = {name: {"slices": sum(1 for s in per_slice.values() if s["implementer"] == name),
+                             "first_pass": sum(1 for s in per_slice.values() if s["implementer"] == name and s["first_verdict"] == "pass"),
+                             "repairs": sum(s["repairs"] for s in per_slice.values() if s["implementer"] == name)} for name in IMPLEMENTERS}
     logs = [e for e in mine if e.get("event") == "log"]
     kinds: dict[str, int] = {}
     for entry in logs:
@@ -573,6 +638,7 @@ def gather_stats(events: list[dict], plan: str | None) -> dict:
         "slices_verified": len(per_slice),
         "first_pass": sum(1 for s in per_slice.values() if s["first_verdict"] == "pass"),
         "repairs": sum(s["repairs"] for s in per_slice.values()),
+        "by_implementer": by_implementer,
         "stuck": sorted(k for k, s in per_slice.items() if s["repairs"] >= 2 and not s["passed"]),
         "blocking_by_basis": dict(sorted(by_basis.items(), key=lambda kv: -kv[1])),
         "advisory": sum(len(r.get("advisory") or []) for r in reports),
@@ -623,6 +689,10 @@ def cmd_stats(root: Path, args: argparse.Namespace) -> int:
     print(f"repairs: {stats['repairs']} in total" + (f"; stuck after two repairs: {', '.join(stats['stuck'])}" if stats["stuck"] else ""))
     for key, entry in stats["slices"].items():
         print(f"  {key}: {entry['verifications']} verification(s), {entry['repairs']} repair(s), {'passed' if entry['passed'] else 'not passed'}")
+    for name, label in (("orchestrator", "implemented by the orchestrator"), ("subagent", "implemented by a subagent")):
+        entry = stats["by_implementer"][name]
+        if entry["slices"]:
+            print(f"{label}: {entry['slices']} slice(s), {entry['first_pass']} passed first time, {entry['repairs']} repair(s)")
     basis = ", ".join(f"{name} {count}" for name, count in stats["blocking_by_basis"].items()) or "none"
     print(f"blocking findings by basis: {basis}")
     print(f"advisory findings: {stats['advisory']}; reviews in the author's context: {stats['same_context_reviews']}")
@@ -653,6 +723,8 @@ def main() -> int:
     slice_parser = sub.add_parser("slice", parents=[common], help="move a slice to its next status")
     slice_parser.add_argument("slice", help="for example S1")
     slice_parser.add_argument("status", choices=SLICE_STATUSES[1:])
+    slice_parser.add_argument("--direct", action="store_true",
+                              help=f"with in-progress: you implement the slice yourself; only a two-way slice of at most {DIRECT_LIMIT} estimated lines, with no other slice in progress")
     slice_parser.set_defaults(run=cmd_slice)
     size = sub.add_parser("size", parents=[common], help="changed lines against the slice budget")
     size.add_argument("--base", default="HEAD", help="commit to measure from (default: HEAD)")

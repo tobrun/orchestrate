@@ -62,6 +62,11 @@ class ScopeCase(VerifyCase):
     def scope(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(SCRIPT), *args, "--root", str(self.project)], capture_output=True, text=True)
 
+    def write_text(self, text: str) -> Path:
+        path = self.project / "draft-plan.md"
+        path.write_text(text)
+        return path
+
     def good(self, *args: str) -> str:
         result = self.scope(*args)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -238,6 +243,30 @@ class ChallengeTest(ScopeCase):
         self.good("check")
         self.plan_file.write_text(plan().replace("equals 1.", "equals 2."))
         self.bad("the slices changed since their criteria were challenged", "approve")
+
+    def test_the_smallest_plan_needs_no_challenge(self) -> None:
+        small = plan("", slice_(1, decisions="none", size="~12"))
+        self.good("start", "Toolbar constant")
+        self.plan_file = self.project / ".claude" / "plans" / f"{self.slug}.md"
+        self.plan_file.write_text(small)
+        self.assertIn("ok: 0 decision(s), 1 slice(s)", self.good("check"))
+        self.assertNotIn("challenge", self.good("status"))
+        self.assertIn("'approve' does not require a challenge", self.good("challenge"))
+        finding = {"slice": "S1", "criterion": "The toolbar constant equals 1.", "problem": scope.CHALLENGE_PROBLEMS[0], "note": "Passes with a hard-coded export."}
+        write_challenge(self.plan_file, [finding])
+        self.bad("findings[0] on S1 is unanswered", "approve")    # a challenge that was run still counts
+        self.plan_file.with_suffix(".challenge.json").unlink()
+        self.good("approve")
+        approved = [json.loads(line) for line in (self.project / ".orchestrate/history/events.jsonl").read_text().splitlines()][-1]
+        self.assertEqual((approved["event"], approved["challenge_independence"]), ("plan-approved", "not-required"))
+
+    def test_size_decisions_reversibility_and_a_second_slice_each_bring_the_challenge_back(self) -> None:
+        human = decision(1).replace("Decided by: agent", "Decided by: human")
+        for text in (plan("", slice_(1, decisions="none", size="~81")),
+                     plan(decision(1), slice_(1, size="~12")),
+                     plan(human, slice_(1, size="~12", reversibility="one-way", undo="The dropped column cannot be restored; it is unused.")),
+                     plan("", slice_(1, decisions="none", size="~12") + slice_(2, "S1", "none", size="~12"))):
+            self.assertTrue(scope.challenge_required(scope.Plan(self.write_text(text))), text)
 
     def test_implementation_progress_does_not_reopen_the_challenge(self) -> None:
         self.open_plan(plan())

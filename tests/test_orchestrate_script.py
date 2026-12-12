@@ -22,10 +22,10 @@ def decision(number: int, depends: str = "none", status: str = "accepted", ledge
 
 
 def slice_(number: int, depends: str = "none", decisions: str = "P1", status: str = "planned", reversibility: str | None = "two-way",
-           files: str | None = None) -> str:
+           files: str | None = None, size: str = "~120") -> str:
     files = f"src/ui/slice{number}.ts" if files is None else files
     reversible = f"- Reversibility: {reversibility}\n" if reversibility else ""
-    return (f"### S{number}: Slice {number}\n\n- Status: {status}\n- Depends on: {depends}\n- Decisions: {decisions}\n- Size: ~120\n{reversible}\n"
+    return (f"### S{number}: Slice {number}\n\n- Status: {status}\n- Depends on: {depends}\n- Decisions: {decisions}\n- Size: {size}\n{reversible}\n"
             f"Acceptance:\n\n- The toolbar constant equals 1.\n\nFiles: {files}\n\nUndo: Revert the pull request.\n\n")
 
 
@@ -187,6 +187,51 @@ class SliceTest(OrchestrateCase):
         self.bad("S1 has status 'started'", "slice", "S1", "in-progress", code=3)
 
 
+class DirectSliceTest(OrchestrateCase):
+    def test_a_small_two_way_slice_may_be_implemented_by_the_orchestrator(self) -> None:
+        self.write_plan(plan(slices=slice_(1, size="~12") + slice_(2, "S1")))
+        self.assertIn("you may implement it yourself with 'slice S1 in-progress --direct'", self.good("status"))
+        out = self.good("slice", "S1", "in-progress", "--direct")
+        self.assertIn("you implement this slice yourself", out)
+        self.assertEqual(self.fields("S1")["implementer"], "orchestrator")
+        self.assertRegex(self.good("status"), r"S1 \[in-progress\] Slice 1 \(implemented by you; 0 min since it started; 0 of 2 repairs used\)")
+        event = [e for e in orchestrate.load_history(self.project) if e["event"] == "slice"][-1]
+        self.assertEqual(event["implementer"], "orchestrator")
+
+    def test_a_delegated_slice_is_recorded_as_such_and_status_offers_no_direct_start(self) -> None:
+        self.write_plan(plan())
+        self.assertNotIn("--direct", self.good("status"))
+        self.good("slice", "S1", "in-progress")
+        self.assertEqual(self.fields("S1")["implementer"], "subagent")
+        self.assertIn("(implemented by a subagent; 0 min since it started; 0 of 2 repairs used)", self.good("status"))
+
+    def test_direct_is_refused_for_a_large_a_one_way_or_a_parallel_slice(self) -> None:
+        self.write_plan(plan())
+        self.bad("S1 goes to a subagent: it is estimated at 120 changed lines, above the 80", "slice", "S1", "in-progress", "--direct", code=3)
+        self.assertEqual(self.fields("S1")["status"], "planned")
+        human = decision(1).replace("Decided by: agent", "Decided by: human")
+        self.write_plan(plan(decisions=human, slices=slice_(1, size="~10", reversibility="one-way")))
+        self.bad("it is not two-way", "slice", "S1", "in-progress", "--direct", code=3)
+        self.write_plan(plan(slices=slice_(1) + slice_(2, size="~10")))
+        self.good("slice", "S1", "in-progress")
+        self.bad("S1 is in progress, and two slices at once need a worktree and a subagent each", "slice", "S2", "in-progress", "--direct", code=3)
+        self.bad("--direct says who implements a slice", "slice", "S1", "verified", "--direct", code=3)
+
+    def test_nothing_starts_beside_a_slice_the_orchestrator_is_implementing(self) -> None:
+        self.write_plan(plan(slices=slice_(1, size="~10") + slice_(2)))
+        self.good("slice", "S1", "in-progress", "--direct")
+        self.bad("you are implementing S1 yourself in this working tree", "slice", "S2", "in-progress", code=3)
+
+    def test_status_says_when_the_repairs_are_used_up(self) -> None:
+        self.write_plan(plan())
+        self.good("slice", "S1", "in-progress")
+        history = self.project / ".orchestrate" / "history" / "events.jsonl"
+        fail = {"schema": "orchestrate-history/v1", "event": "verify-report", "verdict": "fail", "task_source": f".orchestrate/work/{self.slug}/S1-task.md"}
+        with history.open("a") as handle:
+            handle.write(json.dumps(fail) + "\n" + json.dumps(fail) + "\n")
+        self.assertIn("2 of 2 repairs used; stop and bring the finding to the developer", self.good("status"))
+
+
 class ParallelAndReversibilityTest(OrchestrateCase):
     def test_independent_slices_on_the_same_files_cannot_run_together(self) -> None:
         self.write_plan(plan(slices=slice_(1, files="src/ui/toolbar.ts, src/ui/index.ts") + slice_(2, files="`src/ui`") + slice_(3, files="src/render/frame.ts")))
@@ -264,6 +309,8 @@ class HistoryAndStatsTest(OrchestrateCase):
             return {"event": "verify-report", "verdict": verdict, "task_source": f".orchestrate/work/{plan_slug}/{slice_id}-task.md", **extra}
         finding = {"reviewer": "tests", "basis": "criterion", "summary": "No test."}
         events = [
+            {"event": "slice", "plan": "toolbar-constant", "slice": "S1", "status": "in-progress", "implementer": "subagent"},
+            {"event": "slice", "plan": "toolbar-constant", "slice": "S2", "status": "in-progress", "implementer": "orchestrator"},
             report("S1", "fail", blocking=[finding], friction=[{"reviewer": "spec", "text": "x"}]),
             report("S1", "incomplete"),
             report("S1", "pass", advisory=[{"reviewer": "spec", "summary": "Name."}], reviews=[{"reviewer": "combined", "independence": "same-context"}]),
@@ -283,7 +330,9 @@ class HistoryAndStatsTest(OrchestrateCase):
         ]
         stats = orchestrate.gather_stats(events, "toolbar-constant")
         self.assertEqual((stats["verifications"], stats["slices_verified"], stats["first_pass"], stats["repairs"], stats["incomplete"]), (6, 3, 1, 3, 1))
-        self.assertEqual(stats["slices"]["toolbar-constant S1"], {"verifications": 3, "first_verdict": "fail", "passed": True, "repairs": 1})
+        self.assertEqual(stats["slices"]["toolbar-constant S1"], {"verifications": 3, "first_verdict": "fail", "passed": True, "repairs": 1, "implementer": "subagent"})
+        self.assertEqual(stats["by_implementer"], {"orchestrator": {"slices": 1, "first_pass": 1, "repairs": 0},
+                                                   "subagent": {"slices": 1, "first_pass": 0, "repairs": 1}})
         self.assertEqual(stats["stuck"], ["toolbar-constant S3"])
         self.assertEqual(stats["blocking_by_basis"], {"criterion": 3, "security": 1})
         self.assertEqual((stats["advisory"], stats["same_context_reviews"], stats["corrections"], stats["friction"]), (1, 1, 1, 1))

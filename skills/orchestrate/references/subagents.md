@@ -1,20 +1,28 @@
-# Driving subagents
+# Subagents and when to use them
 
-Your context is the scarce resource.
-It must hold the request, the plan, and the conversation with the developer for the whole session.
-Subagents do the reading and the writing, and return conclusions.
+A subagent starts with nothing but its brief.
+It reads the task, the code, and the rules again before it can do anything, and it returns a summary that you cannot check without reading too.
+That cost is worth paying for some work and wasted on other work, so delegation is your decision for each piece, not a rule.
 
-## When to delegate
+## When delegation pays
 
-| Work | Who |
-|---|---|
-| Exploring the project to write the plan | The scope skill |
-| Reading across several files to answer a question | Research subagent |
-| Writing or changing product code and tests | Implementation subagent |
-| Judging a change | The verify skill's reviewers |
-| Capturing evidence and opening the pull request | The publish skill |
-| Sequencing slices, recording decisions, talking to the developer | You |
-| A lookup whose target you already know | You, directly |
+| Work | Who | Why |
+|---|---|---|
+| A slice that is two-way and estimated at 80 changed lines or fewer, with no other slice in progress | You, started with `slice S<n> in-progress --direct` | The brief and the subagent's reading cost more than the change, and you already hold the plan |
+| A larger slice, a one-way slice, or a slice that runs beside another | Implementation subagent, in its own worktree | The diff and the reading would fill your context, and parallel slices need separate trees |
+| Reading across many files to answer a question | Research subagent | You need the conclusion, not the file contents |
+| A lookup whose target you already know | You, directly | One read is cheaper than one brief |
+| Exploring the project to write the plan | The scope skill | |
+| Judging a change | The verify skill's reviewers, always | An author cannot review its own work; this holds for a slice you implemented yourself |
+| Capturing evidence and opening the pull request | The publish skill | |
+| Sequencing slices, recording decisions, talking to the developer | You | |
+
+The tool enforces the first row: `--direct` is refused for a slice that is larger, one-way, or in parallel with another.
+Inside that limit the choice is yours.
+Delegate a small slice anyway when it needs reading you would not otherwise do, or when the developer needs your attention for the time it takes.
+
+Your context still has to hold the request, the plan, and the conversation for the whole session.
+When a direct slice turns out to need much more reading than its size suggested, say so and log it as friction; the size estimate in the plan was wrong.
 
 Do not delegate a judgment call that belongs to the developer.
 
@@ -27,6 +35,7 @@ Write each one so it stands alone:
 - The exact scope: which files or modules, and what is out of bounds.
 - The inputs to read, by path, instead of pasted content: the task statement, the plan, the relevant ledger ids.
 - What to return and in what form, short enough to act on.
+- How much to spend: whether you need a quick answer or a thorough one, and why. A subagent that is told nothing guesses, and usually guesses thorough.
 - What to do with anything it notices outside its scope: report it in a separate list, do not act on it.
 - That it must say what slowed it down or was wrong in its instructions. Agents work around a stale command, a slow test, or a missing tool without mentioning it, and then the next agent pays the same cost.
 
@@ -38,6 +47,7 @@ Give an implementation subagent the task statement written from the plan, not yo
 ```text
 Question: <one question>
 Scope: <paths or modules to read>
+Depth: <quick: stop at the first sufficient answer | thorough: the answer decides <what>, so check it from two sides>
 Return: findings as bullets, each with file:line or a decision id; then what you could not establish.
 Do not propose changes. Do not edit files.
 Also list, separately, anything that looks wrong but is unrelated to the question.
@@ -52,11 +62,11 @@ Use a research subagent during implementation for a question that comes up then:
 ```text
 Task statement: <path to .orchestrate/work/<plan>/S<n>-task.md>
 Read first: AGENTS.md, then the ledger entries named in the task statement.
-Scope: implement exactly this slice. Budget: about <size> changed lines, at most 400.
+Scope: implement exactly this slice. Budget: about <size> changed lines, at most 400; if it grows past that, stop and report where it could be split.
 Work in: <worktree or branch>
 Rules:
 - Write the tests that would fail without the change, and see them fail before they pass.
-- Run the project's verify command before reporting. Do not weaken a test, rule, fixture, or exception to make it pass.
+- Run the project's verify command before reporting; it is cheaper to see a failure here than in a repair round. Do not weaken a test, rule, fixture, or exception to make it pass.
 - If the task cannot be done within an accepted decision or the architecture contract, stop and report; do not work around it.
 - Do not commit, push, or open a pull request. Do not edit docs/decisions.md or docs/backlog.md; report instead.
 - A lint or type suppression, a skipped test, or a comment that explains why a shortcut is acceptable is not a fix. Fix the cause, or stop and report.
@@ -67,17 +77,19 @@ and friction: what slowed you down or was wrong in your instructions, in AGENTS.
 
 ### Repair brief
 
-After a failed verification, brief a fresh subagent with the task statement, the path to `.orchestrate/verify/report.json`, and the instruction to address each blocking finding by fixing the code.
+After a failed verification of a delegated slice, brief a fresh subagent with the task statement, the path to `.orchestrate/verify/report.json`, and the instruction to address each blocking finding by fixing the code.
+Say which repair this is: the slice gets two, and the second one should say what the first one tried.
+A direct slice you repair yourself, from the same report.
 A finding is cleared by changing a test or rule only when the finding itself says the test or rule is wrong.
 The repair brief asks for the same friction answer as the implementation brief.
 
 ## Running them
 
 - Send independent subagents in one batch so they run concurrently.
-- Run implementation in the background. That time is the developer's, and engaging them is your second job.
+- Run a delegated implementation in the background. That time is the developer's, and engaging them is your second job.
 - Give each implementation subagent its own worktree when the harness offers isolation, so parallel slices cannot collide and a discarded attempt leaves nothing behind.
 - Long builds, benchmarks, and soak tests belong in a background subprocess or a remote environment when one is available, not in your turn.
-- If the harness has no subagents, do the same steps yourself in sequence, keep each step's output out of the conversation, and tell the developer that reviews will not be independent.
+- If the harness has no subagents, implement every slice yourself in sequence, one at a time, and tell the developer that reviews will not be independent.
 
 ## Using what comes back
 
@@ -85,7 +97,7 @@ A subagent's report is a claim, not evidence.
 Its mistakes arrive in the same confident tone as its findings.
 
 - Check a research finding you will build a decision on by reading the cited lines yourself.
-- Never accept "done" for implementation; the verify skill decides that.
+- Never accept "done" for implementation, a subagent's or your own; the verify skill decides that.
 - Move everything a subagent listed as outside its scope into the backlog with `orchestrate.py log`, or to the scope skill as a change to the plan if it blocks the goal.
 - Log every friction answer that is not "none" with `orchestrate.py log --kind friction`, in the subagent's words, and fix on the spot what is yours to fix, such as a wrong path in your brief.
 - Relay what matters to the developer in your own words; they do not see subagent reports.

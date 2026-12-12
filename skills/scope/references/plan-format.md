@@ -122,6 +122,10 @@ Every transition should correspond to an acceptance criterion or be covered by o
 Acceptance criteria written by the agent that explored the code tend to describe the implementation it already has in mind.
 Before the plan is presented, one fresh subagent reads the slices alone and tries to break the criteria.
 
+The tool requires this for every plan except the smallest: one two-way slice estimated at 80 changed lines or fewer, with no decisions.
+There the developer reads every criterion when approving, and a subagent would cost more than the slice.
+You may still run the challenge for such a plan when a criterion looks weak to you; a result that exists is checked like any other.
+
 `scope.py challenge` writes the slices to `.claude/plans/<slug>.slices.md` and prints the `slices_hash` and the result path.
 The brief:
 

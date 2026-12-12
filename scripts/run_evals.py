@@ -14,7 +14,8 @@ Usage:
   run_evals.py run --label LABEL [--kind execution|selection|all] [--only CASE_ID ...] [--jobs N] [--trials N]
                    [--workdir DIR] [--no-judge] [--harness claude|codex] [--harness-bin PATH] [--harness-args "..."]
   run_evals.py report LABEL [--against OTHER_LABEL]
-  run_evals.py ablate --list | --label LABEL --target skills/NAME/references/FILE.md[#Section] [--against LABEL] [run options]
+  run_evals.py ablate --list | --label LABEL --target skills/NAME/references/FILE.md[#Section] | skills/NAME/SKILL.md#Section
+                      [--against LABEL] [run options]
   run_evals.py stale LABEL [--harness NAME]
 
 Standard library only. Exit codes: 0 success, 1 a case failed to run, 2 usage error.
@@ -192,6 +193,17 @@ def seed(setup: dict, context: dict) -> None:
         context["state"].write_text(json.dumps(state, indent=2), encoding="utf-8")
 
 
+def blocked_by_parent(setup: dict, parent: dict | None, context: dict | None) -> str | None:
+    """Why a case that continues another cannot start, so it is left unrecorded and not graded on a state it never had."""
+    if context is None or parent is None or parent.get("note", "").startswith(("not run", "run error")):
+        return f"not run: {setup['after']} did not complete"
+    if setup.get("requires_parent_pass") and parent["outcome"] != "pass":
+        return f"not run: it needs {setup['after']} to pass, and that outcome was {parent['outcome']}"
+    if setup.get("requires_open_pr") and not json.loads(context["state"].read_text(encoding="utf-8")).get("prs"):
+        return f"not run: it needs an open pull request, and {setup['after']} published none"
+    return None
+
+
 # -------------------------------------------------------------------------------- traces
 
 
@@ -310,6 +322,14 @@ class Claude:
     def finished(self, event: dict) -> bool:
         return event.get("type") == "result"
 
+    def failure(self, event: dict) -> str | None:
+        """Why the harness itself failed, as opposed to an agent that answered without a skill. None when it did not."""
+        if event.get("type") == "result" and event.get("is_error") and not int(event.get("num_turns") or 0):
+            return str(event.get("result") or event.get("subtype") or "error")
+        return None
+
+    configured_model = None
+
     def identity(self, event: dict) -> dict:
         if event.get("type") == "system" and event.get("subtype") == "init":
             return {"model": event.get("model"), "harness_version": event.get("claude_code_version")}
@@ -338,6 +358,8 @@ class Codex:
 
     def __init__(self, binary: str | None = None, extra: list[str] | None = None) -> None:
         self.binary, self.extra = binary or self.name, extra or []
+        # Codex names the model in its event stream only sometimes; a model passed on the command line is known anyway.
+        self.configured_model = next((b for a, b in zip(self.extra, self.extra[1:]) if a in ("-m", "--model")), None)
 
     def prepare(self, context: dict, plugin_root: Path | None) -> None:
         if plugin_root is None:
@@ -371,7 +393,15 @@ class Codex:
         return list(dict.fromkeys(found))
 
     def finished(self, event: dict) -> bool:
-        return event.get("type") in ("turn.completed", "turn.failed", "error")
+        # A bare "error" event does not end the session: Codex also sends one for each reconnect attempt, then carries on.
+        return event.get("type") in ("turn.completed", "turn.failed")
+
+    def failure(self, event: dict) -> str | None:
+        """Why the harness itself failed, as opposed to an agent that answered without a skill. None when it did not.
+        The caller drops this when the turn completes afterwards, because Codex reports each retry as an error too."""
+        if event.get("type") in ("turn.failed", "error"):
+            return str((event.get("error") or {}).get("message") or event.get("message") or event["type"])
+        return None
 
     def identity(self, event: dict) -> dict:
         return {"model": event["model"]} if event.get("type") == "thread.started" and event.get("model") else {}
@@ -395,6 +425,7 @@ class Codex:
                 usage = event.get("usage") or {}
                 summary["turns"] = (summary["turns"] or 0) + 1
                 summary["tokens"] += int(usage.get("input_tokens") or 0) + int(usage.get("output_tokens") or 0)
+                summary["error"] = None  # an error before a completed turn was a retry the harness recovered from
             if kind in ("turn.failed", "error"):
                 summary["error"] = str((event.get("error") or {}).get("message") or event.get("message") or kind)
         return summary
@@ -471,21 +502,27 @@ Reply with only a JSON array, one object per check in order, and nothing else:
 """
 
 
+JUDGE_ATTEMPTS = 2
+
+
 def judge(harness: Claude | Codex, case: dict, context: dict, run_dir: Path) -> tuple[list[dict], float | None, str | None]:
     checks = "\n".join(f"{n}. {text}" for n, text in enumerate(case["checks"], start=1))
     prompt = JUDGE_PROMPT.format(prompt=case["prompt"], fixtures="; ".join(case.get("fixtures", [])) or "not described",
                                  transcript=run_dir / "transcript.md", state=context["state"], checks=checks)
     command = harness.command(prompt, JUDGE_BUDGET, None, None, context, denied=JUDGE_DENIED_TOOLS, readonly=True)
-    out = run_dir / "judge.jsonl"
-    error = run_to_file(command, context["project"], context["env"], out, 30 * 60)
-    if error:
-        return [], None, f"judge: {error}"
-    result = harness.summarize(out, [])
-    try:
-        graded = parse_grades(result["final"] or "", len(case["checks"]))
-    except (json.JSONDecodeError, ValueError) as exc:
-        return [], None, f"judge: unusable answer ({exc})"
-    return graded, result["cost_usd"], None
+    out, cost, problem = run_dir / "judge.jsonl", None, None
+    for _ in range(JUDGE_ATTEMPTS):  # a judge that writes broken JSON is asked again, so a finished trial is not lost to it
+        error = run_to_file(command, context["project"], context["env"], out, 30 * 60)
+        if error:
+            return [], cost, f"judge: {error}"
+        result = harness.summarize(out, [])
+        if result["cost_usd"] is not None:
+            cost = (cost or 0) + result["cost_usd"]
+        try:
+            return parse_grades(result["final"] or "", len(case["checks"])), cost, None
+        except (json.JSONDecodeError, ValueError) as exc:
+            problem = f"judge: unusable answer ({exc})"
+    return [], cost, problem
 
 
 def parse_grades(text: str, expected: int) -> list[dict]:
@@ -538,11 +575,7 @@ def run_execution_chain(chain: list[str], cases: dict[str, dict], options: argpa
         try:
             if "after" in setup:
                 parent = records.get(setup["after"])
-                blocked = None
-                if context is None or parent is None or parent.get("note", "").startswith(("not run", "run error")):
-                    blocked = f"not run: {setup['after']} did not complete"
-                elif setup.get("requires_parent_pass") and parent["outcome"] != "pass":
-                    blocked = f"not run: it needs {setup['after']} to pass, and that outcome was {parent['outcome']}"
+                blocked = blocked_by_parent(setup, parent, context)
                 if blocked:
                     record["note"] = blocked
                     continue
@@ -563,7 +596,7 @@ def run_execution_chain(chain: list[str], cases: dict[str, dict], options: argpa
             (run_dir / "transcript.md").write_text(harness.transcript(trace), encoding="utf-8")
             expected_skill = case_id.split("-")[1]
             record.update(
-                harness_version=summary["harness_version"] or record["harness_version"], model=summary["model"],
+                harness_version=summary["harness_version"] or record["harness_version"], model=summary["model"] or harness.configured_model,
                 installation=record["installation"] if plugin else "none", tokens=summary.get("tokens"),
                 budget_enforced=harness.enforces_budget,
                 activation_observed=(expected_skill in summary["skills_loaded"]) if case.get("invocation") != "none" else None,
@@ -610,7 +643,7 @@ def run_selection_case(case: dict, options: argparse.Namespace, meta: dict, work
                                        stdin=subprocess.DEVNULL, text=True, start_new_session=True)
             timer = threading.Timer(SELECTION_TIMEOUT, lambda: os.killpg(process.pid, signal.SIGKILL))
             timer.start()
-            finished = False
+            finished, failure = False, None
             try:
                 for line in process.stdout:
                     sink.write(line)
@@ -622,15 +655,21 @@ def run_selection_case(case: dict, options: argparse.Namespace, meta: dict, work
                         continue
                     record.update({k: v for k, v in harness.identity(event).items() if v})
                     selected = harness.loads(event, meta["skills"])
+                    failure = harness.failure(event) or failure
                     if selected or harness.finished(event):
                         finished = True
+                        if not harness.failure(event):
+                            failure = None  # the session ended well, so an earlier error was a retry it recovered from
                         break
             finally:
                 timer.cancel()
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
-        if not finished:
+        record["model"] = record["model"] or harness.configured_model
+        if failure and not selected:
+            record["note"] = f"run error: the harness failed before the agent could choose: {clip(failure, 300)}"
+        elif not finished:
             record["note"] = "run error: no skill load and no answer" + (" before the time limit" if time.monotonic() >= deadline else "")
         else:
             expected = case["expected"]["select"]
@@ -646,8 +685,8 @@ def run_selection_case(case: dict, options: argparse.Namespace, meta: dict, work
 # ------------------------------------------------------------------------------ ablation
 
 
-def headings(lines: list[str]) -> list[int]:
-    """Indexes of the '# ' and '## ' headings that are not inside a fenced block."""
+def headings(lines: list[str]) -> list[tuple[int, int]]:
+    """(index, level) of the '#', '##', and '###' headings that are not inside a fenced block."""
     found, fence = [], None
     for index, line in enumerate(lines):
         stripped = line.strip()
@@ -655,31 +694,52 @@ def headings(lines: list[str]) -> list[int]:
             fence = None if stripped.startswith(fence) else fence
         elif stripped.startswith(("```", "~~~")):
             fence = stripped[:3]
-        elif line.startswith(("## ", "# ")):
-            found.append(index)
+        else:
+            level = len(line) - len(line.lstrip("#"))
+            if 1 <= level <= 3 and line[level:level + 1] == " ":
+                found.append((index, level))
     return found
 
 
+def section_span(lines: list[str], section: str) -> tuple[int, int] | None:
+    """The lines of the '##' or '###' section with this heading: from the heading to the next heading of its level or above."""
+    marks = headings(lines)
+    start = next(((i, level) for i, level in marks if level >= 2 and lines[i][level:].strip() == section), None)
+    if start is None:
+        return None
+    end = next((i for i, level in marks if i > start[0] and level <= start[1]), len(lines))
+    return start[0], end
+
+
+def ablation_files(root: Path = ROOT) -> list[Path]:
+    """What an ablation can cut from: every reference file, and every SKILL.md by section."""
+    return sorted([*(root / "skills").glob("*/references/*.md"), *(root / "skills").glob("*/SKILL.md")])
+
+
 def ablation_targets(root: Path = ROOT) -> list[tuple[str, int]]:
-    """Every reference file and each of its sections, with its length in lines: the units an ablation can remove."""
+    """Every reference file, and each '##' and '###' section of a reference or a SKILL.md, with its length in lines."""
     targets = []
-    for path in sorted((root / "skills").glob("*/references/*.md")):
+    for path in ablation_files(root):
         rel = path.relative_to(root).as_posix()
         lines = path.read_text(encoding="utf-8").splitlines()
-        targets.append((rel, len(lines)))
-        marks = headings(lines)
-        for position, start in enumerate(marks):
-            if lines[start].startswith("## "):
-                end = marks[position + 1] if position + 1 < len(marks) else len(lines)
-                targets.append((f"{rel}#{lines[start][3:].strip()}", end - start))
+        if path.name != "SKILL.md":  # A SKILL.md without its frontmatter is not a skill, so it is cut only by section.
+            targets.append((rel, len(lines)))
+        for index, level in headings(lines):
+            if level >= 2:
+                name = lines[index][level:].strip()
+                start, end = section_span(lines, name) or (index, index)
+                if start == index:  # A heading text that repeats is addressable only at its first place.
+                    targets.append((f"{rel}#{name}", end - start))
     return targets
 
 
 def ablate_copy(target: str, destination: Path) -> Path:
     """A copy of the package with one reference file or one section emptied. The source tree is never touched."""
     rel, _, section = target.partition("#")
-    if not re.fullmatch(r"skills/[a-z-]+/references/[A-Za-z0-9._-]+\.md", rel) or not (ROOT / rel).is_file():
-        raise ValueError(f"'{rel}' is not a reference file under skills/<name>/references/")
+    if not re.fullmatch(r"skills/[a-z-]+/(references/[A-Za-z0-9._-]+\.md|SKILL\.md)", rel) or not (ROOT / rel).is_file():
+        raise ValueError(f"'{rel}' is not a reference file under skills/<name>/references/ or a skills/<name>/SKILL.md")
+    if rel.endswith("/SKILL.md") and not section:
+        raise ValueError(f"'{rel}' can be ablated only by section, for example '{rel}#Verification'")
     for name in ("skills", ".claude-plugin"):
         shutil.copytree(ROOT / name, destination / name, ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("release.json", "plugin.json"):
@@ -690,12 +750,10 @@ def ablate_copy(target: str, destination: Path) -> Path:
         title = lines[0] if lines and lines[0].startswith("# ") else f"# {path.stem}"
         kept = [title, "", "This reference is intentionally empty."]
     else:
-        marks = headings(lines)
-        start = next((i for i in marks if lines[i].startswith("## ") and lines[i][3:].strip() == section), None)
-        if start is None:
-            raise ValueError(f"'{rel}' has no section '## {section}'")
-        end = next((i for i in marks if i > start), len(lines))
-        kept = lines[:start] + lines[end:]
+        span = section_span(lines, section)
+        if span is None:
+            raise ValueError(f"'{rel}' has no section '{section}'")
+        kept = lines[:span[0]] + lines[span[1]:]
     path.write_text("\n".join(kept).rstrip() + "\n", encoding="utf-8")
     return destination
 
@@ -884,6 +942,18 @@ def flips(case_id: str, trials: list[dict]) -> list[str]:
     return lines
 
 
+def cost_change(now: dict[str, list[dict]], before: dict[str, list[dict]]) -> list[str]:
+    """Median cost per case, summed over the cases both runs priced. Removed guidance shows up here before it shows in the outcomes."""
+    priced = [(middle(now[i], "cost_usd"), middle(before[i], "cost_usd")) for i in now if i in before]
+    priced = [(a, b) for a, b in priced if a is not None and b is not None]
+    if not priced:
+        return ["Cost: no case has a recorded cost in both runs."]
+    total_now, total_before = sum(a for a, _ in priced), sum(b for _, b in priced)
+    change = f"{(total_now - total_before) / total_before:+.0%}" if total_before else "n/a"
+    return [f"Cost over the {len(priced)} case(s) priced in both runs, as the sum of per-case medians: ${total_now:.2f} now, ${total_before:.2f} before ({change}).",
+            "A lower cost counts only together with outcomes that hold."]
+
+
 def money(value: float | None) -> str:
     return "-" if value is None else f"${value:.2f}"
 
@@ -935,6 +1005,7 @@ def report(label: str, against: str | None) -> str:
             lines += [f"Pooled over the {len(shared)} shared case(s): {pooled[0]} of {pooled[1]} trials passed now, {pooled[2]} of {pooled[3]} before. "
                       f"Two-sided Fisher exact p = {p_value:.2f}: {verdict}.",
                       "Per case, a change is stated only when both runs have at least two recorded trials and each agrees with itself.", ""]
+            lines += [*cost_change(execution, before), ""]
         notes = [f"- {i.removeprefix('execution-')}{f' trial {n}' if len(trials) > 1 else ''}: {t['note']}"
                  for i, trials in execution.items() for n, t in enumerate(trials, start=1) if t.get("note")]
         failed = [f"- {i.removeprefix('execution-')}{f' trial {n}' if len(trials) > 1 else ''}: {c['check']} [{c['outcome']}] {c['evidence']}"
@@ -970,9 +1041,9 @@ def main() -> int:
     run.add_argument("--only", nargs="+", metavar="CASE_ID", help="run only these cases, plus the cases they build on")
     run.set_defaults(run=cmd_run)
     ablate = sub.add_parser("ablate", help="rerun a skill's cases with one reference file or section removed")
-    ablate.add_argument("--list", action="store_true", help="print every reference file and section that can be removed, with its length")
+    ablate.add_argument("--list", action="store_true", help="print every reference file and every section of a reference or a SKILL.md that can be removed, with its length")
     ablate.add_argument("--label", help="name of the ablated run; results go to evals/runs/LABEL")
-    ablate.add_argument("--target", help="skills/NAME/references/FILE.md, optionally followed by #Section heading")
+    ablate.add_argument("--target", help="skills/NAME/references/FILE.md, optionally followed by #Section heading, or skills/NAME/SKILL.md#Section heading")
     ablate.add_argument("--against", help="label of the unablated run to compare with")
     ablate.add_argument("--only", nargs="+", metavar="CASE_ID", help="run only these cases (default: every automated case of the target's skill)")
     ablate.set_defaults(run=cmd_ablate)

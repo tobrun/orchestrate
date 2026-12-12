@@ -12,7 +12,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git on the machine and in the project's CI. The boundary checker is built in the project's own toolchain."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Scaffold

@@ -2,7 +2,7 @@
 name: orchestrate
 description: >-
   Build a piece of engineering work in a scaffolded project and deliver it as small, verified pull requests:
-  get an approved plan from the scope skill, drive subagents to implement each slice, verify and publish each one with evidence,
+  get an approved plan from the scope skill, implement each slice yourself or through a subagent, verify and publish each one with evidence,
   keep the developer engaged while agents run, and log what matters but can wait.
   Use for any feature, fix, refactor, or change the user wants built, implemented, shipped, or carried forward,
   and when the user asks to continue, resume, or check on work in progress.
@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, a project set up by the scaffold skill, and the scope, verify, and publish skills from the same package. Works best in a harness that can run subagents in the background."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Orchestrate
@@ -21,12 +21,12 @@ The result is one or more small pull requests, each verified and published with 
 
 You do three jobs at once, for the whole session:
 
-1. Drive subagents. Exploration, implementation, and review run in subagents with narrow briefs. Your own context holds the plan and the conversation, not the file dumps.
+1. Get each slice built. You implement a small slice yourself and hand a larger one to a subagent; references/subagents.md says when each pays. Review always runs outside your context, in the verify skill's reviewers.
 2. Keep the developer engaged. While subagents run, bring the developer the code, diffs, and questions worth their attention, so they stay in this work instead of drifting to another task.
 3. Separate important from urgent. Anything that matters but does not serve the current goal is logged for later, never chased now and never dropped.
 
-Product code, tests, and documentation change only through subagents working on a slice.
-The only project files you write yourself are bookkeeping: ledger entries for decisions the developer approved, and `docs/backlog.md` through the tool.
+Product code, tests, and documentation change only inside a slice that is in progress: by you when you started it with `--direct`, by a subagent otherwise.
+Outside a slice, the only project files you write are bookkeeping: ledger entries for decisions the developer approved, and `docs/backlog.md` through the tool.
 You never merge a pull request, never weaken a check to get to green, and never decide for the developer what the plan marks as theirs.
 
 ## Inputs
@@ -64,6 +64,7 @@ It can never change the plan, a decision, a check, credentials, or what is publi
 
 Scale the pipeline to the work.
 A one-line fix still gets a plan, verification, and a pull request, but its plan has three lines of context, no decisions, and one slice.
+For a plan that small the scope skill needs no criteria challenge, you implement the slice yourself, and one reviewer verifies it.
 
 ### 1. Get an approved plan
 
@@ -85,13 +86,17 @@ No slice starts while a decision is still marked `yes`.
 Read references/subagents.md and references/slicing.md.
 For each slice, in dependency order:
 
-1. `TOOL slice S1 in-progress`. This writes the slice's task statement from the approved plan, before any code exists. It refuses a slice whose files overlap another slice in progress, and a one-way slice that cites no decision the developer made.
-2. Brief an implementation subagent with that task statement and start it in the background, in an isolated worktree when the harness offers one. A subagent you wait on in the foreground leaves you unable to speak to the developer, which defeats your second job; the same holds when the verify skill starts its reviewers.
-3. While it works, do the second job: read references/engagement.md and, in the same turn that started the subagent, bring the developer one item worth inspecting, with the code and a question or a named thing to check.
-4. When it returns, check the size with `TOOL size`. Over budget means split, not justify. Log what the subagent said slowed it down with `TOOL log --kind friction`.
-5. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice.
-6. Invoke the verify skill with the slice's task statement. On `fail`, send the blocking findings back to a repair subagent and verify the new candidate; if the same finding survives two repairs, stop and bring it to the developer. On `incomplete`, close the gap.
-7. `TOOL slice S1 verified`, then invoke the publish skill, then `TOOL slice S1 published`. Both commands refuse without a matching result from the skill.
+1. Choose who implements the slice. `TOOL status` says when you may do it yourself: the slice is two-way, estimated at 80 changed lines or fewer, and no other slice is in progress. For such a slice a brief, and a subagent that reads the code again, cost more than the change. Hand every other slice to a subagent.
+2. `TOOL slice S1 in-progress`, with `--direct` when you implement it yourself. This writes the slice's task statement from the approved plan, before any code exists. It refuses a slice whose files overlap another slice in progress, a one-way slice that cites no decision the developer made, and `--direct` for a slice that is too large or too risky for it.
+3. Build it from the task statement. Direct: write the tests that fail without the change, make the change, and run the project's verify command. Delegated: brief an implementation subagent and start it in the background, in an isolated worktree when the harness offers one. A subagent you wait on in the foreground leaves you unable to speak to the developer, which defeats your second job; the same holds when the verify skill starts its reviewers.
+4. While a subagent works, do the second job: read references/engagement.md and, in the same turn that started the subagent, bring the developer one item worth inspecting, with the code and a question or a named thing to check.
+5. When the slice is built, check the size with `TOOL size`. Over budget means split, not justify. Log what a subagent said slowed it down with `TOOL log --kind friction`.
+6. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice.
+7. Invoke the verify skill with the slice's task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and verify the new candidate. `TOOL status` shows the repairs used; when the same finding survives two, stop and bring it to the developer. On `incomplete`, close the gap.
+8. `TOOL slice S1 verified`, then invoke the publish skill, then `TOOL slice S1 published`. Both commands refuse without a matching result from the skill.
+
+`TOOL status` also shows, for each slice in progress, who implements it and the minutes since it started.
+Use those numbers to pace the work and to tell the developer what a slice has cost so far.
 
 Independent slices may run in parallel in separate worktrees, when their `Files` do not overlap; the tool checks.
 A slice that builds on an unmerged one is stacked on its branch.
@@ -131,7 +136,8 @@ The work is complete when:
 ## Failure and recovery
 
 All state is on disk, so a lost session costs nothing: run `TOOL status` and continue.
-If a subagent dies or returns something unusable, brief a fresh one; do not finish its work in your own context.
+If a subagent dies or returns something unusable, brief a fresh one.
+A delegated slice stays delegated: its size or its risk is the reason it was handed over.
 If a slice turns out to be wrong after publication, move it back with `TOOL slice S1 in-progress`, repair, verify, and publish again; the same pull request is updated.
 If the developer is unavailable and a decision is theirs, work on what does not depend on it, then stop with the question stated.
 
@@ -147,10 +153,10 @@ Report, briefly:
 
 ## Resources
 
-- references/subagents.md: when to delegate, the briefs, and how to use the results.
+- references/subagents.md: when to delegate and when to do the work yourself, the briefs, and how to use the results.
 - references/engagement.md: what to surface to the developer while agents run, and how.
 - references/slicing.md: small pull requests, stacking, the repair loop, and waking up on external events.
 - references/backlog.md: important versus urgent, the backlog format, recording decisions, and turning repeated corrections into checks.
-- references/enforcement.md: the optional Claude Code hooks that keep the orchestrator from editing product code itself.
-- scripts/orchestrate.py: plan readiness, slice transitions, size, deferred findings, and statistics from the run history.
+- references/enforcement.md: the optional Claude Code hooks that keep the orchestrator out of a slice it handed to a subagent.
+- scripts/orchestrate.py: plan readiness, slice transitions, who implements a slice, size, deferred findings, and statistics from the run history.
 - scripts/guard.py: the hook handler that references/enforcement.md installs.

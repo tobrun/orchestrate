@@ -1,7 +1,7 @@
-# Enforcing the orchestrator's rule with hooks
+# Enforcing who edits a slice with hooks
 
 The slice, verify, and publish gates are enforced by scripts.
-One rule is not: product code, tests, and documentation change only through subagents working on a slice.
+One rule is not: a slice that was handed to a subagent is changed only by that subagent, not by the orchestrator beside it.
 That rule is prose in the skill, and prose is the weakest kind of guard.
 
 In Claude Code the rule can be made mechanical with two hooks.
@@ -11,12 +11,13 @@ They are optional and opt-in per project, so the skills stay portable to harness
 
 | Hook | Behavior |
 |---|---|
-| `PreToolUse` on `Edit`, `Write`, and `NotebookEdit` | While any slice of the current plan is `in-progress`, an edit from the main conversation to a project file that git does not ignore is denied, with a message that says to brief a subagent. Edits from a subagent are allowed |
+| `PreToolUse` on `Edit`, `Write`, and `NotebookEdit` | While a delegated slice of the current plan is `in-progress`, an edit from the main conversation to a project file that git does not ignore is denied, with a message that says to brief a subagent. Edits from a subagent are allowed |
 | `Stop` | When the main conversation stops while a slice is `in-progress` or `verified`, the hook adds one line of context with the open slices and the command that reports the next action, once |
 
 The guard never blocks:
 
 - Edits made inside a subagent.
+- Edits from the main conversation while the only slices in progress were started with `--direct`; the plan records that as `Implementer: orchestrator`.
 - Files under `.orchestrate/` and `.claude/`, where the skills keep state.
 - `docs/decisions.md` and `docs/backlog.md`, the two bookkeeping files the orchestrator writes itself.
 - Files outside the project, and files git ignores.

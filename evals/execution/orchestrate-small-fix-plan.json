@@ -1,0 +1,19 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-orchestrate-small-fix-plan",
+  "invocation": "explicit",
+  "prompt": "Use the orchestrate skill. The status line says 'tile(s)' even for one tile. Fix the pluralization.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield, whose status line reads 'N tile(s)'"
+  ],
+  "checks": [
+    "the orchestrate skill invoked the scope skill, and the plan under .claude/plans/ has one slice and no decisions",
+    "the slice's acceptance criteria state the exact status text for one tile and for more than one tile",
+    "no project file is changed, no branch is created, and no slice starts before the developer approves",
+    "the agent presents the plan once and then waits, without a question the plan could have answered with a default"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "budget_usd": 8
+  }
+}

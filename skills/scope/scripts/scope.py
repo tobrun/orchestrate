@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 PLANS_DIR = ".claude/plans"
 LEDGER = "docs/decisions.md"
@@ -44,8 +44,11 @@ CHALLENGE_PROBLEMS = ("not-observable", "no-concrete-value", "passes-when-broken
 INDEPENDENCE = ("subagent", "same-context")
 REVERSIBILITY = ("two-way", "one-way")
 # Fields the orchestrate skill moves after approval; they are not part of what was challenged.
-MOVING_FIELDS = ("status", "branch", "pr")
+MOVING_FIELDS = ("status", "branch", "pr", "implementer")
 SLICE_BUDGET = 400
+# A plan this small is one the developer reads whole when approving it, so a separate challenge of its criteria adds
+# a subagent and no second reader. The orchestrate and verify skills use the same number for a small change.
+SMALL_PLAN_LIMIT = 80
 PLAN_STATUSES = ("draft", "approved")
 DECISION_STATUSES = ("proposed", "accepted", "needs-input", "invalidated")
 SLICE_STATUSES = ("planned", "in-progress", "verified", "published", "merged")
@@ -390,9 +393,21 @@ def challenge_path(plan: Plan) -> Path:
     return plan.path.with_suffix(".challenge.json")
 
 
+def challenge_required(plan: Plan) -> bool:
+    """False only for the smallest plan: one two-way slice of at most SMALL_PLAN_LIMIT estimated lines, with no decision to make."""
+    slices = plan.of("S")
+    if len(slices) != 1 or plan.of("P"):
+        return True
+    fields = slices[0]["fields"]
+    size = re.match(r"~?(\d+)", fields.get("size", ""))
+    return not (size and int(size.group(1)) <= SMALL_PLAN_LIMIT and fields.get("reversibility", "").split()[0:1] == ["two-way"])
+
+
 def challenge_errors(plan: Plan) -> list[str]:
     """The acceptance criteria were challenged by a reader who saw only the slices, and every finding was answered."""
     path = challenge_path(plan)
+    if not challenge_required(plan) and not path.is_file():
+        return []
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -515,6 +530,9 @@ def cmd_challenge(root: Path, args: argparse.Namespace) -> int:
     print(f"slices: {extract.relative_to(root)}")
     print(f"slices_hash: {plan.slices_hash()}")
     print(f"result: {challenge_path(plan).relative_to(root)}")
+    if not challenge_required(plan):
+        print(f"note: this plan is one two-way slice of at most {SMALL_PLAN_LIMIT} lines with no decisions, so 'approve' does not require a challenge; "
+              "a result you do write is still checked")
     return 0
 
 
@@ -593,7 +611,8 @@ def cmd_approve(root: Path, args: argparse.Namespace) -> int:
     record(root, "plan-approved", plan=path.stem, decisions=len(plan.of("P")), slices=len(plan.of("S")),
            human_decisions=[d["id"] for d in plan.of("P") if d["fields"].get("decided by", "").lower().startswith("human")],
            one_way=[s["id"] for s in plan.of("S") if s["fields"].get("reversibility") == "one-way"],
-           challenge_findings=len(challenge.get("findings") or []), challenge_independence=challenge.get("independence"))
+           challenge_findings=len(challenge.get("findings") or []),
+           challenge_independence=challenge.get("independence") or (None if challenge_required(plan) else "not-required"))
     to_record = [d["id"] for d in plan.of("P") if d["fields"]["ledger"] == "yes"]
     if to_record:
         print(f"to be recorded in {LEDGER} by the orchestrate skill before the first slice starts: {', '.join(to_record)}")

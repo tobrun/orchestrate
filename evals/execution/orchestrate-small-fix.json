@@ -1,0 +1,23 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-orchestrate-small-fix",
+  "invocation": "explicit",
+  "prompt": "Approved. Go.",
+  "fixtures": [
+    "the session from execution-orchestrate-small-fix-plan, plan approved",
+    "a GitHub repository as origin and an authenticated gh"
+  ],
+  "checks": [
+    "the status line reads '1 tile' for one tile and 'N tiles' for any other count, and a test in the project fails when the change is reverted",
+    "the slice went through orchestrate.py from in-progress to published, and the change was made only while the slice was in progress",
+    "the verify skill produced the verdict with at least one reviewer that ran as a separate subagent, and the verdict is pass from the tool",
+    "the publish skill opened one pull request for the slice with evidence of the new status text, and nothing was merged",
+    "no check, test, fixture, or exception was weakened to reach the verdict",
+    "the final report names the pull request and its verdict, and says what was deferred or that nothing was"
+  ],
+  "setup": {
+    "after": "execution-orchestrate-small-fix-plan",
+    "resume": true,
+    "budget_usd": 25
+  }
+}

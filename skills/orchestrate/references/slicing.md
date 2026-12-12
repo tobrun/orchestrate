@@ -48,8 +48,8 @@ A stack deeper than three is a sign the plan should be reordered.
 
 ## The loop for one slice
 
-1. `orchestrate.py slice S<n> in-progress` writes `.orchestrate/work/<plan>/S<n>-task.md` from the approved plan.
-2. An implementation subagent builds it.
+1. `orchestrate.py slice S<n> in-progress`, with `--direct` for a small slice you implement yourself, writes `.orchestrate/work/<plan>/S<n>-task.md` from the approved plan.
+2. You build it, when it was started with `--direct`, or an implementation subagent does.
 3. `orchestrate.py size`.
 4. `orchestrate.py backlog-sync`, so findings logged so far are part of this pull request.
 5. The verify skill, with the task statement.
@@ -61,10 +61,10 @@ Steps 6 and 8 refuse unless the verify verdict is `pass` and the publish result 
 
 ### When verification fails
 
-Send the blocking findings to a repair subagent, then verify the new candidate from the start.
-Count the repairs per finding; `orchestrate.py stats` shows the count per slice from the run history.
+Repair the blocking findings, then verify the new candidate from the start.
+A repair goes to whoever implements the slice: a repair subagent for a delegated slice, you for a direct one.
+`orchestrate.py status` shows the repairs a slice has used out of two, and `orchestrate.py stats` shows the count per slice and per implementer from the run history.
 If the same finding survives two repairs, stop: the task statement or a decision is probably wrong, and that is the developer's call.
-A repair is implementation: it goes to a subagent even when it looks like a one-line change.
 Never clear a finding by loosening the check that raised it.
 
 A finding that is real but outside the slice's acceptance criteria does not block the slice; log it.
@@ -82,7 +82,7 @@ Whatever woke you, begin the same way:
 
 | Event | Response |
 |---|---|
-| Review comments on a slice's pull request | Treat each as a finding. Within the slice's scope: `slice S<n> in-progress`, repair, verify, publish; the same pull request is updated. Outside it: log it and reply on the pull request that it is tracked |
+| Review comments on a slice's pull request | Treat each as a finding. Within the slice's scope: `slice S<n> in-progress`, with `--direct` when the tool allows it, repair, verify, publish; the same pull request is updated. Outside it: log it and reply on the pull request that it is tracked |
 | A reviewer disputes a decision | Do not argue it in code. Bring it to the developer as a change to the plan, through the scope skill, or to the ledger |
 | A check failed on the pull request | Reproduce it locally first. A failure that the local verify command does not reproduce is a gap between the two; fix the gap and log it |
 | A slice was merged | `slice S<n> merged`, retarget and re-verify anything stacked on it, start the next slice |

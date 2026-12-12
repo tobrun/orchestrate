@@ -51,11 +51,14 @@ class GuardCase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def plan(self, first: str = "in-progress", second: str = "planned") -> None:
+    def plan(self, first: str = "in-progress", second: str = "planned", implementer: str | None = None) -> None:
         plans = self.project / ".claude" / "plans"
         plans.mkdir(parents=True, exist_ok=True)
         (plans / ".current").write_text("toolbar\n")
-        (plans / "toolbar.md").write_text(PLAN.format(first=first, second=second))
+        text = PLAN.format(first=first, second=second)
+        if implementer:
+            text = text.replace(f"- Status: {first}\n- Depends on: none", f"- Status: {first}\n- Implementer: {implementer}\n- Depends on: none", 1)
+        (plans / "toolbar.md").write_text(text)
 
     def hook(self, command: str, payload: object, **env: str) -> tuple[int, dict | None, str]:
         environment = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "ORCHESTRATE_GUARD")}
@@ -79,6 +82,14 @@ class PreEditTest(GuardCase):
         self.assertEqual((output["hookEventName"], output["permissionDecision"]), ("PreToolUse", "deny"))
         self.assertIn("S1 (Add the constant) is in progress", output["permissionDecisionReason"])
         self.assertIn("Brief an implementation or repair subagent to change src/toolbar.ts", output["permissionDecisionReason"])
+
+    def test_a_slice_started_direct_is_the_main_conversations_to_edit(self) -> None:
+        self.plan(implementer="orchestrator")
+        self.assertIsNone(self.edit("src/toolbar.ts"))
+        self.plan(implementer="subagent")
+        reason = self.edit("src/toolbar.ts")["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("was handed to a subagent", reason)
+        self.assertIn("in-progress --direct", reason)
 
     def test_subagents_edit_freely(self) -> None:
         self.plan()

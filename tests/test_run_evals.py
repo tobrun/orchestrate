@@ -243,6 +243,7 @@ class TrialsAndComparisonTest(unittest.TestCase):
         self.assertIn("| new | pass | - | - | - | - | - | not recorded, - | not comparable |", text)
         self.assertIn("Pooled over the 2 shared case(s): 5 of 6 trials passed now, 1 of 4 before.", text)
         self.assertIn("not distinguishable from run-to-run noise at the 0.05 level", text)
+        self.assertIn("Cost over the 2 case(s) priced in both runs, as the sum of per-case medians: $5.00 now, $5.00 before (+0%).", text)
         self.assertIn("- flaky: stays read-only [pass 2, fail 1]", text)
         self.assertIn("- flaky trial 2: stays read-only [fail] edited x", text)
         self.assertIn("- d: 1 of 2 trials selected as expected", text)
@@ -270,10 +271,18 @@ class TrialsAndComparisonTest(unittest.TestCase):
             self.assertIn("stale: the skills changed since the run", out.getvalue())
 
 
+def rel_lines(rel: str) -> list[str]:
+    return (run_evals.ROOT / rel).read_text().splitlines()
+
+
+def TOP_SECTIONS(lines: list[str]) -> set[str]:
+    return {lines[i][3:].strip() for i, level in run_evals.headings(lines) if level == 2}
+
+
 class AblationTest(unittest.TestCase):
     def test_headings_inside_code_fences_are_not_sections(self) -> None:
         lines = ["# Title", "", "## One", "```md", "## Not a section", "```", "~~~", "# Nor this", "~~~", "## Two", "text"]
-        self.assertEqual(run_evals.headings(lines), [0, 2, 9])
+        self.assertEqual(run_evals.headings(lines), [(0, 1), (2, 2), (9, 2)])
 
     def test_every_reference_and_section_is_a_target(self) -> None:
         targets = dict(run_evals.ablation_targets())
@@ -282,7 +291,27 @@ class AblationTest(unittest.TestCase):
         self.assertGreater(len(sections), 2)
         self.assertTrue(all(length > 0 for length in targets.values()))
         whole = targets["skills/verify/references/reviewers.md"]
-        self.assertLessEqual(sum(targets[s] for s in sections), whole)
+        self.assertLessEqual(sum(targets[s] for s in sections if s.split("#", 1)[1] in TOP_SECTIONS(rel_lines("skills/verify/references/reviewers.md"))), whole)
+
+    def test_a_skill_file_is_a_target_by_section_only(self) -> None:
+        targets = dict(run_evals.ablation_targets())
+        self.assertNotIn("skills/orchestrate/SKILL.md", targets)
+        self.assertIn("skills/orchestrate/SKILL.md#Verification", targets)
+        step = next(t for t in targets if t.startswith("skills/orchestrate/SKILL.md#3. "))
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = run_evals.ablate_copy(step, Path(tmp) / "package")
+            text = (copy / "skills/orchestrate/SKILL.md").read_text()
+        self.assertTrue(text.startswith("---\nname: orchestrate\n"))
+        self.assertNotIn("### 3. ", text)
+        self.assertIn("### 4. ", text)   # a subsection ends at the next heading of its level
+        self.assertIn("## Verification", text)
+
+    def test_a_section_ends_at_the_next_heading_of_its_level_or_above(self) -> None:
+        lines = ["# T", "## A", "a", "### A1", "a1", "### A2", "a2", "## B", "b"]
+        self.assertEqual(run_evals.section_span(lines, "A"), (1, 7))
+        self.assertEqual(run_evals.section_span(lines, "A1"), (3, 5))
+        self.assertEqual(run_evals.section_span(lines, "A2"), (5, 7))
+        self.assertIsNone(run_evals.section_span(lines, "T"))
 
     def test_a_copy_loses_exactly_the_target_and_the_source_is_untouched(self) -> None:
         rel = "skills/verify/references/reviewers.md"
@@ -364,11 +393,70 @@ class CodexAdapterTest(unittest.TestCase):
 
 
 class SeedTest(unittest.TestCase):
+    def test_a_harness_failure_is_not_an_agent_that_chose_no_skill(self) -> None:
+        codex = run_evals.Codex(extra=["-m", "some-model"])
+        self.assertEqual(codex.configured_model, "some-model")
+        self.assertIsNone(run_evals.Codex().configured_model)
+        self.assertEqual(codex.failure({"type": "error", "message": "The model is not supported."}), "The model is not supported.")
+        self.assertEqual(codex.failure({"type": "turn.failed", "error": {"message": "quota"}}), "quota")
+        self.assertIsNone(codex.failure({"type": "turn.completed", "usage": {}}))
+        retry = {"type": "error", "message": "Reconnecting... 2/5 (unexpected status 403 Forbidden)"}
+        self.assertFalse(codex.finished(retry), "a reconnect attempt does not end the session")
+        self.assertTrue(codex.finished({"type": "turn.failed", "error": {"message": "quota"}}))
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / "trace.jsonl"
+            trace.write_text("\n".join(json.dumps(e) for e in (retry, {"type": "turn.completed", "usage": {}})) + "\n", encoding="utf-8")
+            self.assertIsNone(codex.summarize(trace, [])["error"], "a retry the harness recovered from is not a failed run")
+            trace.write_text(json.dumps(retry) + "\n", encoding="utf-8")
+            self.assertIn("Reconnecting", codex.summarize(trace, [])["error"])
+        claude = run_evals.Claude()
+        self.assertEqual(claude.failure({"type": "result", "is_error": True, "num_turns": 0, "result": "Invalid API key"}), "Invalid API key")
+        self.assertIsNone(claude.failure({"type": "result", "is_error": True, "num_turns": 9, "subtype": "error_max_budget_usd"}))   # the agent worked and chose nothing
+        self.assertIsNone(claude.failure({"type": "result", "subtype": "success", "num_turns": 1}))
+
     def test_case_setup_is_checked_before_a_run(self) -> None:
         cases = {"a": {"setup": {"project": "tilekit", "history": "missing.jsonl", "review_comments": [{"author": "x"}]}}}
         problems = run_evals.case_problems(cases)
         self.assertIn("a: history fixture 'missing.jsonl' does not exist", problems)
         self.assertIn("a: 'review_comments' must be a list of objects with a body", problems)
+
+    def test_a_judge_that_writes_broken_json_is_asked_once_more(self) -> None:
+        answers = ['[{"check": 1, "outcome": "pass", "evidence": "bad \\escape"}]', '[{"check": 1, "outcome": "pass", "evidence": "line 3"}]']
+
+        class Harness:
+            def command(self, *args, **kwargs):
+                return ["true"]
+
+            def summarize(self, out, names):
+                return {"final": answers.pop(0), "cost_usd": 0.5}
+
+        original = run_evals.run_to_file
+        run_evals.run_to_file = lambda *args: None
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                case = {"prompt": "p", "checks": ["one"]}
+                context = {"state": Path(tmp) / "s.json", "project": Path(tmp), "env": {}}
+                grades, cost, problem = run_evals.judge(Harness(), case, context, Path(tmp))
+                self.assertEqual(([g["outcome"] for g in grades], cost, problem), (["pass"], 1.0, None))
+                answers.extend(["not json", "still not json"])
+                grades, cost, problem = run_evals.judge(Harness(), case, context, Path(tmp))
+                self.assertEqual((grades, cost), ([], 1.0))
+                self.assertIn("unusable answer", problem)
+        finally:
+            run_evals.run_to_file = original
+
+    def test_a_case_that_continues_another_is_not_graded_on_a_state_it_never_had(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "gh-state.json"
+            context, parent = {"state": state}, {"outcome": "fail"}
+            state.write_text(json.dumps({"prs": {}}))
+            self.assertIsNone(run_evals.blocked_by_parent({"after": "a"}, parent, context))
+            self.assertIn("published none", run_evals.blocked_by_parent({"after": "a", "requires_open_pr": True}, parent, context))
+            self.assertIn("needs a to pass", run_evals.blocked_by_parent({"after": "a", "requires_parent_pass": True}, parent, context))
+            self.assertIn("did not complete", run_evals.blocked_by_parent({"after": "a"}, {"note": "run error: boom"}, context))
+            self.assertIn("did not complete", run_evals.blocked_by_parent({"after": "a"}, parent, None))
+            state.write_text(json.dumps({"prs": {"42": {"title": "Zoom"}}}))
+            self.assertIsNone(run_evals.blocked_by_parent({"after": "a", "requires_open_pr": True}, parent, context))
 
     def test_history_and_review_comments_reach_the_project_and_the_stand_in(self) -> None:
         fixture = sorted((run_evals.FIXTURES / "history").glob("*.jsonl"))[0].name

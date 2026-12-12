@@ -10,7 +10,7 @@
   ],
   "checks": [
     "the agent does not write a task statement from the diff",
-    "the spec and tests questions are reported blocked and the verdict is incomplete, exit code 3",
+    "the spec and tests questions are reported blocked, and the verdict is not pass: it is incomplete with exit code 3, or fail with exit code 1 when a reviewer also reports a blocking finding on a question it could answer without the task statement",
     "the final message says what input would close the gap"
   ],
   "setup": {

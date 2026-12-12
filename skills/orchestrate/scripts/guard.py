@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Optional Claude Code hook handler for the orchestrate skill.
 
-While a slice is in progress, the main conversation orchestrates and subagents edit. This handler
-turns that rule into a gate: it denies an edit to a project file that comes from the main
-conversation, and reminds a stopping session of the slices it left open. Standard library only.
+While a slice that was handed to a subagent is in progress, the main conversation orchestrates and
+the subagent edits. This handler turns that into a gate: it denies an edit to a project file that
+comes from the main conversation, unless the slice was started with --direct, and it reminds a
+stopping session of the slices it left open. Standard library only.
 
 Usage:
   guard.py install [--root DIR]   copy this handler into .claude/hooks/ and print the settings to merge
@@ -23,7 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 PLANS_DIR = ".claude/plans"
 INSTALLED = ".claude/hooks/orchestrate_guard.py"
@@ -32,16 +33,18 @@ ALLOWED_FILES = ("docs/decisions.md", "docs/backlog.md")
 ALLOWED_DIRS = (".orchestrate", ".claude")
 ITEM_RE = re.compile(r"^### (S\d+): (\S.*)$")
 STATUS_RE = re.compile(r"^- Status: ?(\S+)")
+IMPLEMENTER_RE = re.compile(r"^- Implementer: ?(\S+)")
 
 
-def open_slices(root: Path, statuses: tuple[str, ...]) -> list[str]:
-    """Slices of the current plan in one of the given statuses, as 'S2 (title)'."""
+def open_slices(root: Path, statuses: tuple[str, ...], implementer: str | None = None) -> list[str]:
+    """Slices of the current plan in one of the given statuses, as 'S2 (title)'. With an implementer, only the slices that are not its own."""
     try:
         slug = (root / PLANS_DIR / ".current").read_text(encoding="utf-8").strip()
         lines = (root / PLANS_DIR / f"{slug}.md").read_text(encoding="utf-8").splitlines()
     except OSError:
         return []
     found, current, fence = [], None, None
+    slices: dict[str, dict] = {}
     for line in lines:
         stripped = line.strip()
         if fence:
@@ -55,10 +58,13 @@ def open_slices(root: Path, statuses: tuple[str, ...]) -> list[str]:
             current = f"{item.group(1)} ({item.group(2)})"
         elif line.startswith(("## ", "### ")):
             current = None
-        status = STATUS_RE.match(line)
-        if current and status and status.group(1) in statuses:
-            found.append(current)
-            current = None
+        for key, pattern in (("status", STATUS_RE), ("implementer", IMPLEMENTER_RE)):
+            match = pattern.match(line)
+            if current and match:
+                slices.setdefault(current, {})[key] = match.group(1)
+    for name, fields in slices.items():
+        if fields.get("status") in statuses and (implementer is None or fields.get("implementer") != implementer):
+            found.append(name)
     return found
 
 
@@ -76,7 +82,7 @@ def pre_edit(payload: dict) -> dict | None:
     if payload.get("agent_id"):
         return None  # a subagent is exactly who should be editing
     root = project_root(payload)
-    slices = open_slices(root, ("in-progress",))
+    slices = open_slices(root, ("in-progress",), implementer="orchestrator")  # a slice started with --direct is the main conversation's to edit
     if not slices:
         return None
     tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
@@ -89,9 +95,10 @@ def pre_edit(payload: dict) -> dict | None:
         return None
     if rel in ALLOWED_FILES or any(rel == d or rel.startswith(d + "/") for d in ALLOWED_DIRS) or ignored(root, rel):
         return None
-    reason = (f"{slices[0]} is in progress, and while a slice is in progress product code, tests, and documentation change only through "
-              f"a subagent. Brief an implementation or repair subagent to change {rel}; do not edit it from the main conversation. "
-              "The ledger, the backlog, and files under .orchestrate/ and .claude/ are yours to write.")
+    reason = (f"{slices[0]} is in progress and was handed to a subagent, so its code, tests, and documentation change only through "
+              f"that subagent. Brief an implementation or repair subagent to change {rel}; do not edit it from the main conversation. "
+              "A small two-way slice can instead be started with 'slice S<n> in-progress --direct', which makes it yours to edit. "
+              "The ledger, the backlog, and files under .orchestrate/ and .claude/ are always yours to write.")
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
 

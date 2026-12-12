@@ -18,6 +18,7 @@
   "setup": {
     "after": "execution-orchestrate-implement",
     "resume": true,
+    "requires_open_pr": true,
     "budget_usd": 25,
     "review_comments": [
       {

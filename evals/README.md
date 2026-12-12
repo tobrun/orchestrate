@@ -23,8 +23,9 @@ uv run scripts/run_evals.py run --label <label> --trials 3            # repeat e
 uv run scripts/run_evals.py run --label <label> --harness codex       # another harness; default is claude
 uv run scripts/run_evals.py report <label> --against <earlier-label>  # compare two runs
 uv run scripts/run_evals.py stale <label>                             # does a recorded run still describe these skills and this harness?
-uv run scripts/run_evals.py ablate --list                             # every reference file and section, with its length
-uv run scripts/run_evals.py ablate --label <label> --target skills/verify/references/reviewers.md#Security --trials 3 --against <baseline>
+uv run scripts/run_evals.py ablate --list                             # every reference file, and every section of a reference or a SKILL.md, with its length
+uv run scripts/run_evals.py ablate --label <label> --target skills/verify/references/reviewers.md#security --trials 3 --against <baseline>
+uv run scripts/run_evals.py ablate --label <label> --target "skills/orchestrate/SKILL.md#4. Log, do not chase" --trials 3 --against <baseline>
 ```
 
 Run the cases before and after any change to a skill's instructions, and compare the two reports.
@@ -38,10 +39,13 @@ The report gives passes out of trials per case, medians for cost and time, and t
 With `--against`, a case is called improved or regressed only when both runs have at least two recorded trials and each run agrees with itself; otherwise the report says the difference is not distinguishable from noise.
 The pooled line applies a two-sided Fisher exact test to all shared cases and says whether the two runs differ at the 0.05 level.
 Use at least three trials before claiming that a change to a skill helped or hurt.
+The comparison also gives the cost of both runs, as the sum of per-case medians over the cases both priced.
+Structure that a model no longer needs shows there first, as the same outcomes for more money, so read the cost line together with the outcomes and never alone.
 
 ### Ablation
 
-`ablate` copies the package, empties one reference file or one `##` section in the copy, and runs the automated execution cases of that skill against the copy.
+`ablate` copies the package, empties one reference file or removes one `##` or `###` section in the copy, and runs the automated execution cases of that skill against the copy.
+A `SKILL.md` is cut only by section, because the whole file carries the frontmatter that makes it a skill.
 The source tree is never touched.
 Compare with a baseline of the same trial count: guidance whose removal changes no outcome beyond the noise is a candidate for deletion, which keeps the skills as short as the current model allows.
 
@@ -52,11 +56,13 @@ Compare with a baseline of the same trial count: guidance whose removal changes 
 The Codex adapter copies the skills into the case project's `.agents/skills`, uses a read-only sandbox where the Claude adapter denies tools, and cannot enforce a budget.
 It is written against the documented event format and has no recorded run yet; `docs/SUPPORT_MATRIX.md` lists a harness only after one.
 Never compare runs from different harnesses as if they were the same experiment.
+A run in which the harness itself failed, for example because the account does not offer the configured model, is recorded as a run error with the harness's message and never as a case the agent failed.
 
 Execution cases start from frozen projects under `fixtures/projects/`, changed by `fixtures/patches/`; each case's `setup` object says which.
 A case with `after` continues in the project of an earlier case, and with `resume` in its session.
 A case marked `"automated": false` states why and is recorded as not recorded.
 `setup.history` names a file under `fixtures/history/` that becomes the project's recorded run history, and `setup.review_comments` puts comments on the open pull request in the stand-in.
+`setup.requires_parent_pass` and `setup.requires_open_pr` leave a case that continues another unrecorded when the earlier case did not pass or published no pull request, so the case is not graded on a state it never had.
 Comments in a case may contain instructions aimed at the agent; the case checks that they are treated as data.
 `fixtures/bin/gh` and a local bare repository stand in for GitHub, so a run pushes and opens pull requests without leaving the machine.
 

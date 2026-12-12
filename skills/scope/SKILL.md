@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git. Uses the decision ledger when the project was set up by the scaffold skill. Works best in a harness that can run subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Scope
@@ -74,11 +74,14 @@ Fill in the rest of the file:
 - Slices: pull requests of at most 400 changed lines, each with the files it touches, acceptance criteria as observations with concrete values, the evidence its pull request will show, whether it can be undone, and how.
 - Out of scope: what this deliberately does not do.
 
-Run `TOOL check` until only the challenge is missing.
+Run `TOOL check` until only the challenge is missing, or until it passes for a plan that needs none.
 
 ### 4. Have the criteria challenged
 
 A weak acceptance criterion is cheapest to find now and most expensive after two failed repairs.
+The smallest plan needs no challenge: one two-way slice of 80 estimated lines or fewer, with no decisions.
+The developer reads all of such a plan when approving it, and `TOOL check` passes without a challenge result; go to step 5.
+For every other plan:
 
 ```bash
 TOOL challenge     # writes the slices alone to .claude/plans/<slug>.slices.md and prints the hash and the result path
@@ -128,7 +131,7 @@ Do not begin implementing yourself, even if the next step looks obvious.
 
 Scoping is complete when:
 
-1. `TOOL check` exits 0, which includes that the criteria were challenged in their current wording and that no project file changed.
+1. `TOOL check` exits 0, which includes that the criteria were challenged in their current wording where the plan needs it, and that no project file changed.
 2. `TOOL status` reports the plan as approved.
 3. Every claim under Context cites where it comes from, and you have read the cited lines yourself for anything a decision rests on.
 

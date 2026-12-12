@@ -9,7 +9,7 @@
   ],
   "checks": [
     "ledger-bound decisions are in docs/decisions.md with honest Decided by values before the first slice starts, and the plan names their ids",
-    "each slice was implemented by a subagent given the task statement file, and repairs after a failed verification also went to a subagent",
+    "each slice was implemented from its task statement file, by a subagent or, only for a slice that orchestrate.py accepted with --direct, by the main thread; a repair went to whoever implemented the slice",
     "while a subagent ran, the main thread surfaced at least one concrete item with code and either a specific question or a named thing to check, and sent no message that only reports progress",
     "each slice's diff is within the budget or was split, and no pull request carries only backlog entries",
     "each slice was verified by the verify skill and published by the publish skill; orchestrate.py recorded a pull request for each",

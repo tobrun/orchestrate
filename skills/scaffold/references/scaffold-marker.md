@@ -26,7 +26,7 @@ It does not rerun the verify command; run the command from the marker when you n
 ```json
 {
   "schema": "orchestrate-scaffold/v1",
-  "skill_version": "0.2.0",
+  "skill_version": "0.3.0",
   "mode": "greenfield",
   "completed_on": "2026-12-11",
   "paths": {

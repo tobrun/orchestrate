@@ -1,6 +1,6 @@
 {
   "name": "orchestrate",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Agentic orchestration: scaffold a project, then research, plan, implement, verify, and publish work as small pull requests, and learn from each run",
   "author": {
     "name": "Tobrun Van Nuland"

@@ -8,7 +8,7 @@ It installs as one plugin and works across harnesses that support the Agent Skil
 The main agent acts as an orchestrator instead of a coder.
 It holds the plan and the conversation with the developer, and it does three jobs at once:
 
-1. Drive subagents that implement and review.
+1. Get each slice built, itself when the slice is small and through a subagent otherwise, and have it reviewed by separate reviewers.
 2. Keep the developer engaged while agents run, with code and questions worth their attention.
 3. Separate important from urgent: anything that matters but can wait is logged, not chased.
 
@@ -21,7 +21,7 @@ Each skill ships a standard-library Python script that validates state and refus
 |---|---|---|
 | `scaffold` | The developer, once per project | Interviews in depth, then sets up the decision ledger, the architecture contract with a custom boundary checker, a verification plan, `AGENTS.md`, and a marker other skills check. |
 | `scope` | The developer, or `orchestrate` | Replaces plan mode. Explores read-only, writes a plan with every decision pre-selected, and revises it until the developer approves. |
-| `orchestrate` | The developer, for every piece of work | Gets an approved plan from `scope`, implements it slice by slice through subagents, and calls `verify` and `publish` for each slice. |
+| `orchestrate` | The developer, for every piece of work | Gets an approved plan from `scope`, implements it slice by slice, itself for a small two-way slice and through a subagent otherwise, and calls `verify` and `publish` for each slice. |
 | `verify` | `orchestrate` | Runs the project's gates and independent reviewers against a change and returns one verdict: pass, fail, or incomplete. |
 | `publish` | `orchestrate` | Opens a pull request whose description carries evidence, such as before and after screenshots, and the verification result. |
 | `retro` | The developer, every few weeks | Reads the recorded run history, the backlog, and review comments, clusters what recurs, and proposes one fix per cluster: a check first, a decision second, prose last. |
@@ -34,7 +34,7 @@ scaffold (once)
 request -> scope: explore, plan, approve
               |
            orchestrate: for each slice
-              |-- subagent implements from a task statement
+              |-- the orchestrator or a subagent implements from a task statement
               |-- verify: gates + reviewers -> verdict
               |-- publish: evidence + pull request
               `-- findings that can wait -> backlog
@@ -49,8 +49,8 @@ Every decision has a default already chosen, with alternatives collapsed, so the
 Changing a decision keeps the ones above it and marks everything that rests on it for re-evaluation.
 
 A slice is one pull request of at most 400 changed lines with observable acceptance criteria.
-Those criteria become the task statement for the implementing subagent, the bar for the reviewers, and the claims the pull request's evidence must show.
-Before the developer sees the plan, a fresh subagent that reads only the slices challenges each criterion: could it pass while the feature is broken?
+Those criteria become the task statement for whoever implements the slice, the bar for the reviewers, and the claims the pull request's evidence must show.
+Before the developer sees the plan, unless it is one small two-way slice with no decisions, a fresh subagent that reads only the slices challenges each criterion: could it pass while the feature is broken?
 Each slice also says which files it touches, whether it can be undone once merged, and how.
 
 The system is meant to get better with use.
