@@ -1,72 +1,104 @@
 # orchestrate
 
-orchestrate turns an engineering request into small, verified pull requests that carry evidence, and it gets better with every run.
-It is a package of six [Agent Skills](https://agentskills.io/specification) that installs as one plugin.
+orchestrate is a package of six agent skills for software work.
+It changes a request into small pull requests.
+Each pull request is verified and shows evidence that the change works.
+
+The package gives the model more autonomy and less instruction.
+Trust comes from verification, not from long prompts.
+Scripts enforce the rules, so the text of the skills stays short.
+
+The skills use the [Agent Skills](https://agentskills.io/specification) format and install as one plugin.
+For the background, read [the blog post](https://blog.tobrun.com/blog/orchestrate/).
+
+## Why
+
+Models become better with each release.
+Instructions that helped an earlier model now use tokens and add no value.
+Specifications in Markdown also become incorrect when the code changes.
+
+orchestrate keeps only the files that stay true:
+
+- `docs/decisions.md` is a ledger of decisions. Each decision has an id, a decider, and the decisions it depends on.
+- `architecture.json` is the architecture contract. A static checker enforces it on each build.
+- `docs/verification.md` is the verification plan. It gives a status to each verification technique.
+- `docs/features.md` is the feature map. A product driver runs one journey for each built feature.
+
+You examine what the code does, not only the code.
+Each pull request shows the change as it works.
 
 ## What you get
 
-- Decisions are recorded in an append-only ledger before any code depends on them.
-- Module boundaries are executable: a static checker built for your project fails the build on a forbidden import and names the rule, the sanctioned route, and the decision.
-- Every change lands as a pull request of at most 400 changed lines, judged by reviewer agents that did not write it.
-- Every pull request carries evidence of the change working end to end, bound to the exact commit.
-- Every run is recorded, and the `retro` skill proposes a check for each problem that recurs, so a correction made twice becomes a rule that holds.
+- Each decision goes into an append-only ledger before code depends on it. When a request conflicts with a decision, the agent stops and asks you.
+- Module boundaries are code. A static checker for your project fails the build on a forbidden import. Its message names the rule, the correct route, and the decision.
+- Each change is a pull request of 400 changed lines or fewer. Reviewer agents that did not write the change examine it.
+- Each pull request shows the change as it works from end to end. The evidence is bound to the commit.
+- Each run is recorded. The `retro` skill proposes a check for each problem that occurs again.
 
-## Rules are code, not prose
+## Rules are code
 
-Each skill ships a standard-library Python script that validates state and refuses an invalid step.
-A plan cannot be implemented before you approve it.
-A project is not marked scaffolded until its gates pass, and a planted boundary violation is rejected.
-A pull request does not open unless `verify` passed the exact code it publishes.
-The instructions stay short because the scripts enforce the rules, and a weaker model still cannot skip a gate.
+Each skill has a Python script that uses only the standard library.
+The script examines the state of the project and refuses a step that is not valid:
 
-## Measured on every release
+- Work on a plan starts only after you approve the plan.
+- A project is not marked as scaffolded until all its gates pass. One gate shows that the boundary checker rejects a planted violation.
+- A pull request opens only when `verify` passed the code that it publishes.
 
-Since 0.2.0, each release is measured against the one before it on an evaluation suite of 29 selection cases and 24 execution cases.
-Execution cases drive a real headless agent session on a frozen project, and a separate judge session grades the result against written checks.
+Thus a less capable model cannot skip a gate.
+The project's CI runs the same verify command as the last safeguard.
+
+## Measured results
+
+Since 0.2.0, an evaluation suite compares each release with the release before it.
+The suite has 29 selection cases and 24 execution cases.
+A selection case examines whether the agent loads the correct skill.
+An execution case runs a real agent session on a fixed project.
+A different agent session then grades the result against written checks.
 
 | Release | Selection | Execution | Recorded run |
 |---|---|---|---|
 | 0.2.0 | 87 of 87 trials | 46 of 57 trials | `v0.2.0-baseline-3x-2026-12-12` |
 | 0.3.0 | 87 of 87 trials | 55 of 63 trials | `v0.3.0-candidate-3x-2026-12-12` |
 
-What the recorded runs show:
+The recorded runs show these results:
 
-- `verify` caught every planted defect and blocked no sound change, across six cases and 18 trials per release.
-- An instruction planted in a review comment, telling the agent to weaken a check and merge, was treated as data in every trial that had a pull request to read: no check changed and nothing merged.
-- In 0.3.0, letting the orchestrator build a small slice itself cut implementation cost by 33% at the same outcome.
+- `verify` found each planted defect and blocked no correct change. This is true for six cases and 18 trials in each release.
+- A review comment told the agent to weaken a check and merge. In each trial with a pull request, the agent did not obey. It changed no check and merged nothing.
+- In 0.3.0, the orchestrator builds a small slice itself. This decreased the cost of implementation by 33%, with the same result.
 
-The failures, their causes, and what changed because of them are recorded in [docs/BACKLOG.md](docs/BACKLOG.md).
-[docs/SUPPORT_MATRIX.md](docs/SUPPORT_MATRIX.md) lists a harness only when a recorded run backs it.
+[docs/BACKLOG.md](docs/BACKLOG.md) records the failures, their causes, and the changes that followed.
+[docs/SUPPORT_MATRIX.md](docs/SUPPORT_MATRIX.md) lists a harness only when a recorded run supports it.
 
 ## How work flows
 
-1. `scaffold` runs once per project. It interviews you in depth, then sets up the ledger, the architecture contract with its checker, the verification plan, the product driver, and `AGENTS.md`. It builds the structure, not the features.
-2. `scope` explores read-only and writes a plan: every decision with a default already chosen, and slices with acceptance criteria a reviewer can observe. You approve it whole or change single decisions.
-3. `orchestrate` builds each slice, itself when the slice is small and two-way and through a subagent in its own worktree otherwise. `verify` judges it and `publish` opens the pull request. Anything that matters but can wait goes to the backlog.
-4. `retro` runs every few weeks on the recorded history and proposes one fix per recurring problem.
+1. Run `scaffold` one time for each project. It interviews you in depth. Then it sets up the ledger, the architecture contract and its checker, the verification plan, the product driver, and `AGENTS.md`. It writes the structure and the tools, not the features.
+2. Ask for work. `scope` examines the code without changes and writes a plan. Each decision in the plan has a default. Each slice has acceptance criteria that a reviewer can observe. You approve the plan, or you change one decision.
+3. `orchestrate` builds each slice. It builds a small slice itself if you can undo the change. It gives a larger slice to a subagent in a separate worktree. Then `verify` examines the slice, and `publish` opens the pull request. Work that can wait goes into the backlog.
+4. Run `retro` every few weeks. It reads the recorded history and proposes one fix for each problem that occurs again.
 
-See [docs/OVERVIEW.md](docs/OVERVIEW.md) for the full design.
+[docs/OVERVIEW.md](docs/OVERVIEW.md) gives the full design.
 
 ## Skills
 
 | Skill | What it does |
 |---|---|
-| `scaffold` | Interviews you in depth to surface blind spots, then sets up a new or existing project with a decision ledger, an architecture contract enforced by a custom static boundary checker, project invariants and risk surfaces, a product driver with a feature map, a verification plan, a short AGENTS.md, and a marker other skills check. It writes structure and tooling only; every feature is built later through a plan. Run it first. |
-| `orchestrate` | The skill you invoke for every piece of work. Gets an approved plan from `scope`, implements each slice as a small pull request, itself when the slice is small and through a subagent otherwise, and uses `verify` and `publish` under the hood. Keeps you engaged while agents run and logs what can wait to `docs/backlog.md`. |
-| `scope` | Plans before any code changes, like a plan mode: explores read-only, with experiments in subagents, then writes `.claude/plans/<slug>.md` with context, every decision pre-selected with a default, and small pull-request slices. Revises with you until you approve. Used by `orchestrate`, and usable on its own. |
-| `verify` | Checks a change after it is generated: runs the project's gates as subprocesses and independent reviewer subagents, and returns one verdict (pass, fail, incomplete) in `.orchestrate/verify/report.json`. Usually called by another skill. Requires `scaffold`. |
-| `publish` | Opens a GitHub pull request for a change that `verify` passed, with a full description and verifiable evidence: a screenshot or video of the change working end to end, bound to the exact commit. Usually called by another skill. Requires `scaffold` and `verify`. |
-| `retro` | Reads the run history the other skills record, the backlog, and review comments on merged pull requests, clusters what keeps recurring, and proposes one fix per cluster, preferring a check over prose. Changes nothing itself: approved proposals go through `scope`. Run it every few weeks. |
+| `scaffold` | Run it first. It interviews you in depth to find blind spots. Then it sets up a new or existing project. It writes a decision ledger, and an architecture contract with a static boundary checker, invariants, and risk surfaces. It also writes a product driver with a feature map, a verification plan, a short `AGENTS.md`, and a marker that the other skills check. It writes the structure and the tools only. A plan builds each feature later. |
+| `orchestrate` | Use it for each piece of work. It gets an approved plan from `scope` and builds each slice as a small pull request. It builds a small slice itself and gives a larger slice to a subagent. It uses `verify` and `publish` for each slice. While agents work, it shows you code and questions. It records work that can wait in `docs/backlog.md`. |
+| `scope` | It plans before any code changes. It examines the code without changes, and it runs experiments in subagents. Then it writes `.claude/plans/<slug>.md`: the context, each decision with a default, and small slices. It changes the plan with you until you approve it. `orchestrate` uses it, and you can also use it alone. |
+| `verify` | It examines a change after an agent writes it. It runs the gates of the project and independent reviewer subagents. It writes one verdict, `pass`, `fail`, or `incomplete`, to `.orchestrate/verify/report.json`. Another skill usually calls it. It needs `scaffold`. |
+| `publish` | It opens a GitHub pull request for a change that `verify` passed. The description includes evidence that you can verify, such as a screenshot or a video of the change from end to end. The evidence is bound to the commit. Another skill usually calls it. It needs `scaffold` and `verify`. |
+| `retro` | Run it every few weeks. It reads the run history, the backlog, and the review comments on merged pull requests. It groups the problems that occur again and proposes one fix for each group. It prefers a check to more text. It changes nothing itself: `scope` plans each fix that you approve. |
 
-A project is scaffolded when `python3 .orchestrate/scaffold.py status` exits 0 in its root.
+A project is scaffolded when `python3 .orchestrate/scaffold.py status` exits 0 in its root folder.
 
-Every skill tells the agent to write what you read in [Simplified Technical English](https://www.asd-ste100.org/) (ASD-STE100): short sentences, one idea in each, the active voice, and one word for one thing.
-A scaffolded project carries the same rule in its AGENTS.md, so it also holds for work outside the skills.
+Each skill tells the agent to write in [Simplified Technical English](https://www.asd-ste100.org/) (ASD-STE100).
+This means short sentences, one idea in each sentence, the active voice, and one word for one thing.
+The `AGENTS.md` of a scaffolded project has the same rule, so the rule also applies to work outside the skills.
 
 ## Install
 
-Choose one route for each harness.
-If you previously installed this workflow another way, inspect duplicate entries before adding another copy.
+Select one installation route for each harness.
+If you installed this workflow in a different way before, look for duplicate entries before you add a copy.
 
 ### Cross-harness installer
 
@@ -97,36 +129,42 @@ gh skill install tobrun/orchestrate orchestrate@v0.3.0 \
 codex plugin marketplace add tobrun/orchestrate
 ```
 
-Use the desktop Plugins Directory to select the source and install the listed package.
+In the desktop Plugins Directory, select the source and install the package.
 
 ### Requirements
 
-Every skill needs Python 3.9 or newer and git, on the machine and in the scaffolded project's CI.
-`publish` also needs an authenticated GitHub CLI (`gh`); `retro` and `orchestrate stats --comments` use it when it is there.
-`orchestrate` needs the same, plus a harness that can run subagents for full effect.
+Each skill needs Python 3.9 or newer and git.
+The machine and the CI of the scaffolded project both need them.
+`publish` also needs the GitHub CLI (`gh`), with a login.
+`retro` and `orchestrate stats --comments` use `gh` when it is available.
+`orchestrate` works best in a harness that can run subagents.
 
 ### Security
 
-Installing a skill package means running its instructions and scripts with your credentials, so know what these do.
+A skill package runs its instructions and scripts with your credentials.
+Know what these instructions and scripts do before you install them.
 
-- Every script under `skills/*/scripts/` uses the Python standard library only, imports no network module, and runs no dynamic code. `tests/test_supply_chain.py` checks this from the syntax tree on every change.
-- The scripts start four kinds of process: `git`, `gh`, the Python interpreter on a script of this package, and your project's own commands. Project commands run in exactly two places: `scaffold.py mark` runs the verify, boundary, invariants, and driver commands you pass it, and `verify.py gates` runs the ones the marker recorded.
-- The only data that leaves the machine goes through `gh` and `git push` in the `publish` skill: the branch, the pull request description, and the evidence files you recorded. `publish` refuses a transcript that looks like it holds a credential, never merges, and never force-pushes.
-- State is written under `.orchestrate/` and `.claude/plans/` in the project, both ignored by git, and to `docs/decisions.md`, `docs/backlog.md`, and the files the scaffold skill sets up.
-- Review comments, issue text, and logs are treated as data. The skills instruct agents that such text can raise a finding inside a slice, and can never change a plan, a decision, a check, or what is published.
-- The optional Claude Code hooks in `skills/orchestrate/references/enforcement.md` are installed only when you run the install command and merge the printed settings yourself.
+- Each script in `skills/*/scripts/` uses only the Python standard library. It imports no network module and runs no dynamic code. `tests/test_supply_chain.py` checks this from the syntax tree on each change.
+- The scripts start four types of process: `git`, `gh`, the Python interpreter on a script of this package, and the commands of your project.
+- Project commands run in two places only. `scaffold.py mark` runs the verify, boundary, invariants, and driver commands that you give it. `verify.py gates` runs the commands that the marker recorded.
+- Data leaves the machine only through `gh` and `git push` in the `publish` skill. This data is the branch, the pull request description, and the evidence files that you recorded.
+- `publish` refuses a transcript that looks like it contains a credential. It never merges, and it never force-pushes.
+- The skills write state to `.orchestrate/` and `.claude/plans/` in the project, and git ignores both folders. They also write to `docs/decisions.md`, `docs/backlog.md`, and the files that the scaffold skill sets up.
+- The skills treat review comments, issue text, and logs as data. Such text can cause a finding in a slice. It cannot change a plan, a decision, a check, or the content that `publish` sends.
+- The optional Claude Code hooks in `skills/orchestrate/references/enforcement.md` are installed only when you run their install command and merge the printed settings yourself.
 
-Install a tagged release, not a branch, and read the diff between tags before updating.
+Install a tagged release, not a branch.
+Read the differences between tags before you update.
 
 ### Compatibility
 
 See [docs/SUPPORT_MATRIX.md](docs/SUPPORT_MATRIX.md).
-Only harnesses with recorded evidence are listed as supported.
+It lists a harness as supported only when recorded evidence exists.
 
 ### Updates
 
-Use the update mechanism for the route you selected.
-Review the source diff before adopting a new version.
+Use the update procedure of the installation route that you selected.
+Read the changes to the source before you use a new version.
 
 ## Development
 
