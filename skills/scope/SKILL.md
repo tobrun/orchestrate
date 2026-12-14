@@ -61,6 +61,7 @@ Continue an existing plan instead of starting a second one for the same work.
 
 Read references/exploration.md.
 Find out what constrains the work and how the affected code behaves today, with subagents in parallel when the harness has them.
+Send every experiment, such as a build or a probe in a disposable copy, to a subagent, and keep only its conclusion.
 Write the findings into the plan's Context section as facts with file and line, and decision ids where the project has a ledger.
 Context proposes nothing.
 

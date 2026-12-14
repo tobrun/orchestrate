@@ -11,6 +11,7 @@ That cost is worth paying for some work and wasted on other work, so delegation 
 | A slice that is two-way and estimated at 80 changed lines or fewer, with no other slice in progress | You, started with `slice S<n> in-progress --direct` | The brief and the subagent's reading cost more than the change, and you already hold the plan |
 | A larger slice, a one-way slice, or a slice that runs beside another | Implementation subagent, in its own worktree | The diff and the reading would fill your context, and parallel slices need separate trees |
 | Reading across many files to answer a question | Research subagent | You need the conclusion, not the file contents |
+| Running an experiment to answer a question: a build, a test suite, or a probe in a disposable copy | Research subagent, also for one question | The output is long, and you need only the conclusion |
 | A lookup whose target you already know | You, directly | One read is cheaper than one brief |
 | Exploring the project to write the plan | The scope skill | |
 | Judging a change | The verify skill's reviewers, always | An author cannot review its own work; this holds for a slice you implemented yourself |

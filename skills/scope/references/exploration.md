@@ -45,6 +45,21 @@ Give a subagent the question, not your hypothesis; an agent handed a conclusion 
 A subagent's report is a claim.
 Before a decision rests on a finding, open the cited lines and read them yourself.
 
+### Experiments
+
+Send every experiment to a subagent, also when it is the only question.
+An experiment is a command run to see what happens: a build, a test suite, the program, or a probe in a disposable copy.
+Its output is long, and the plan needs only the conclusion.
+Read a file or search the code yourself when you already know where to look.
+
+```text
+Question: <one question the experiment answers>
+Experiment: <what to run; when it writes files, in a disposable copy outside the project at <path>>
+Return: the conclusion; the commands you ran, each with its exit code; only the lines of output that decide it.
+Do not edit project files. Delete the copy when you are done.
+Also list, separately, anything that looks wrong but is unrelated to the question.
+```
+
 Without subagents, explore the same questions yourself, one at a time, and keep only the findings.
 
 ## Writing Context
