@@ -25,9 +25,11 @@ import fnmatch
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 VERSION = "0.3.0"
@@ -50,6 +52,10 @@ MODES = ("greenfield", "brownfield")
 # The block is an entry map. Past this many nonblank lines it has started to copy what the documents it points to already say.
 BLOCK_MAX_LINES = 30
 JOURNEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+# A feature is planned until a slice builds it. Scaffold builds structure, not features.
+FEATURE_STATUSES = ("planned", "built")
+# Every driver has this journey: start the built product from a clean state, confirm it is up, stop it.
+SMOKE = "smoke"
 
 STATUSES = ("proposed", "accepted", "needs-review", "superseded", "retired")
 DEAD = ("superseded", "retired")
@@ -689,15 +695,15 @@ def load_discovery(root: Path, decisions: dict[str, dict], report: Report) -> in
     return deferred
 
 
-def load_features(root: Path, report: Report, required: bool) -> list[str]:
-    """Validate the feature map and return its journey names. The map is required once the project has a product driver."""
+def load_features(root: Path, report: Report, required: bool) -> dict[str, str]:
+    """Validate the feature map and return each journey with its feature status. The map is required once the project has a product driver."""
     path = root / FEATURES
     if not path.is_file():
         if required:
             report.error(f"{FEATURES}: file is missing; a project with a product driver maps each feature to the journey that exercises it")
-        return []
+        return {}
     features: set[str] = set()
-    journeys: list[str] = []
+    journeys: dict[str, str] = {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.startswith("|"):
             continue
@@ -705,24 +711,42 @@ def load_features(root: Path, report: Report, required: bool) -> list[str]:
         where = f"{FEATURES}:{number}"
         if all(re.fullmatch(r":?-+:?", cell) for cell in cells) or cells[0].lower() == "feature":
             continue
-        if len(cells) != 3:
-            report.error(f"{where}: expected 3 cells: feature, journey, what the user can do")
+        if len(cells) != 4:
+            report.error(f"{where}: expected 4 cells: feature, journey, status, what the user can do")
             continue
-        feature, journey, purpose = cells[0].strip("`"), cells[1].strip("`"), cells[2]
+        feature, journey, status, purpose = cells[0].strip("`"), cells[1].strip("`"), cells[2].strip("`"), cells[3]
         if not feature or feature.lower() in features:
             report.error(f"{where}: feature '{feature}' is empty or listed twice")
         features.add(feature.lower())
+        if status not in FEATURE_STATUSES:
+            report.error(f"{where}: status '{status}' must be one of {', '.join(FEATURE_STATUSES)}")
         if not JOURNEY_RE.fullmatch(journey):
             report.error(f"{where}: journey '{journey}' must be a name the driver accepts: lowercase letters, digits, dot, dash, underscore")
+        elif journey == SMOKE:
+            report.error(f"{where}: journey '{SMOKE}' is reserved for the driver's start-up check; name the journey after the feature")
         elif journey in journeys:
             report.error(f"{where}: journey '{journey}' is listed twice; one journey per feature")
         else:
-            journeys.append(journey)
+            journeys[journey] = status
         if not purpose or re.search(r"<[A-Za-z][^>]*>", purpose):
             report.error(f"{where}: say what the user can do with '{feature}', from their point of view")
     if not features:
         report.error(f"{FEATURES}: no features listed")
     return journeys
+
+
+def driver_result(stdout: str) -> dict | None:
+    """The last JSON object the driver printed, tolerating build output before it."""
+    decoder = json.JSONDecoder()
+    found = None
+    for match in re.finditer(r"^\s*\{", stdout, re.M):
+        try:
+            value, _ = decoder.raw_decode(stdout[match.end() - 1:])
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            found = value
+    return found
 
 
 # --------------------------------------------------------------------------- agents
@@ -890,6 +914,11 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
         report.error("decisions that need review must be resolved before the project is marked scaffolded")
     if args.mode == "greenfield" and contract and contract.get("exceptions"):
         report.error(f"{CONTRACT}: a greenfield project starts with no boundary exceptions")
+    if args.mode == "greenfield":
+        for journey, status in load_features(root, Report(), required=False).items():
+            if status == "built":
+                report.error(f"{FEATURES}: the feature with journey '{journey}' is built; a greenfield scaffold builds no features, "
+                             "so mark it planned and build it later through a plan")
     report.emit()
     if report.errors:
         print("not marked: fix the errors above", file=sys.stderr)
@@ -907,10 +936,27 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
         print(f"running driver: {driver} --list", flush=True)
         listing = subprocess.run(f"{driver} --list", shell=True, cwd=root, capture_output=True, text=True, check=False)
         known = {line.strip() for line in listing.stdout.splitlines() if line.strip()}
-        missing = [j for j in load_features(root, Report(), required=True) if j not in known]
-        if listing.returncode != 0 or missing:
-            detail = f"exit {listing.returncode}" if listing.returncode != 0 else f"it does not list {', '.join(missing)}"
-            print(f"error: '{driver} --list' must print every journey in {FEATURES}, one per line ({detail}); not marked", file=sys.stderr)
+        journeys = load_features(root, Report(), required=True)
+        expected = [SMOKE, *(j for j, status in journeys.items() if status == "built")]
+        missing = [j for j in expected if j not in known]
+        early = sorted(j for j, status in journeys.items() if status == "planned" and j in known)
+        if listing.returncode != 0 or missing or early:
+            detail = (f"exit {listing.returncode}" if listing.returncode != 0
+                      else f"it does not list {', '.join(missing)}" if missing
+                      else f"it lists {', '.join(early)}, which {FEATURES} marks planned")
+            print(f"error: '{driver} --list' must print '{SMOKE}' and every built journey in {FEATURES}, one per line, "
+                  f"and no planned journey ({detail}); not marked", file=sys.stderr)
+            return 1
+        with tempfile.TemporaryDirectory(prefix="orchestrate-smoke-") as out:
+            print(f"running driver: {driver} {SMOKE} --out {shlex.quote(out)}", flush=True)
+            smoke = subprocess.run(f"{driver} {SMOKE} --out {shlex.quote(out)}", shell=True, cwd=root,
+                                   capture_output=True, text=True, check=False)
+        result = driver_result(smoke.stdout)
+        if smoke.returncode != 0 or not result or result.get("journey") != SMOKE or result.get("status") != "passed":
+            sys.stdout.write(smoke.stdout)
+            sys.stderr.write(smoke.stderr)
+            print(f"error: '{driver} {SMOKE}' must start the product, exit 0, and print a JSON object with "
+                  f"\"journey\": \"{SMOKE}\" and \"status\": \"passed\"; not marked", file=sys.stderr)
             return 1
         commands["driver"] = driver
 
@@ -998,7 +1044,7 @@ def main() -> int:
     mark.add_argument("--boundaries-self-test", required=True, help="command proving the checker rejects a planted violation")
     mark.add_argument("--invariants", help="command that checks the contract's invariants and proves each fixture is rejected")
     product = mark.add_mutually_exclusive_group(required=True)
-    product.add_argument("--driver", help="command that runs a named journey against the built product; '<command> --list' prints the journeys")
+    product.add_argument("--driver", help="command that runs a named journey against the built product; '<command> --list' prints the journeys, and '<command> smoke' must pass")
     product.add_argument("--no-driver", help="why this product cannot be driven end to end")
     mark.set_defaults(run=cmd_mark)
     sub.add_parser("status", parents=[common], help="exit 0 only if the project is scaffolded").set_defaults(run=cmd_status)

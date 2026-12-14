@@ -20,7 +20,9 @@ metadata:
 Turn a repository into one where decisions are recorded, module boundaries are executable, and verification is explicit.
 Scaffold runs once per project, so it is thorough by design: most of the session is an interview, and files come after.
 The result is a set of committed files plus a passing gate.
+Scaffold builds the structure of the product, not the product: every feature is built later, one slice at a time, through a plan.
 This skill changes files only inside the project root.
+It writes no harness memory or notes outside the project: the committed files are the only record.
 It does not commit, push, deploy, or create remote resources unless the user asks.
 
 A project counts as scaffolded only when `python3 .orchestrate/scaffold.py status` exits 0.
@@ -37,6 +39,24 @@ Never infer the tech stack, the module map, or the allowed dependencies between 
 Ask the user to decide those three, with your recommendation first.
 If the user delegates a choice, examine it just as thoroughly, then record it with `Decided by: agent` so a human can find and review it later.
 The purpose of the product, its users, and its trust boundaries are never decided by the agent alone.
+
+## What scaffold builds
+
+Scaffold writes tooling and empty structure.
+It writes no product behavior.
+
+| Scaffold writes | Scaffold does not write |
+|---|---|
+| The directory layout, and the build, test, lint, and CI configuration | Domain logic, data types of the domain, message or API catalogs |
+| One public entry file per module, with no behavior: the module's purpose in a comment and what the language needs to make the file a valid module | Functions, classes, or signatures that a feature will need, and stubs that throw "not implemented" |
+| The smallest program that builds and starts, and does nothing else | Unit tests of product behavior |
+| The boundary checker, the invariants check, their fixtures, and their self-test | A journey for a feature that is not built |
+| The product driver with only its `smoke` journey | Example or demo code that uses product behavior |
+
+A feature that discovery found goes into `docs/features.md` as `planned`.
+It becomes `built` in the slice that builds it, through the orchestrate skill, with its journey and its tests.
+In brownfield mode the existing code is the product: scaffold writes the same tooling around it and changes no product behavior.
+If you write code that a user of the product can observe, stop: that work belongs in a plan.
 
 ## Language
 
@@ -100,13 +120,13 @@ Greenfield:
 1. Record the tech stack: language, runtime, build tool, test runner, formatter and linter, and deployment target. Prefer a small stack. Record one decision per choice that could later change independently.
 2. Record the modules: for each one a single responsibility, a directory, and a public entry point.
 3. Record the allowed dependencies between modules, and name each forbidden edge that matters together with the sanctioned route. Example: `render` and `ui` never import each other; both talk through the asynchronous `bus`.
-4. Create the directory layout and the smallest program that builds and runs.
+4. Create the directory layout, one public entry file per module, and the smallest program that builds and starts. Give them no behavior; see "What scaffold builds".
 
 Brownfield:
 
 1. Record the existing stack and the module map derived from the existing layout as decisions with `Decided by: inherited`.
 2. Sort each existing cross-module dependency as the user classified it in discovery. Intended edges go into the contract. Debt becomes an exact, owned exception. Never widen the contract to make an accident legal.
-3. Move no source file unless the user asked for a restructuring.
+3. Move no source file and change no product behavior. A restructuring the user asks for is a plan for the orchestrate skill, after the project is marked.
 
 ### 5. Write the architecture contract
 
@@ -140,15 +160,19 @@ Let the risks and edge cases found in discovery drive the choices: each one shou
 Write `docs/verification.md` from assets/verification.md with a disposition for every technique in the catalog.
 Wire every adopted technique into one verify command, for example `make verify`.
 Exclude `.orchestrate/` and `.claude/` from every linter, formatter, and test runner the command invokes; the skills keep working state there, and it is not the project's code.
-That command must include the boundary checker, its self-test, the invariants check when the contract has invariants, every journey of the product driver, and `python3 .orchestrate/scaffold.py check`.
+That command must include the boundary checker, its self-test, the invariants check when the contract has invariants, the `smoke` journey and every built journey of the product driver, and `python3 .orchestrate/scaffold.py check`.
 Run the boundary checker before the linter and the type checker: when an import is forbidden, its message names the rule, the sanctioned route, and the decision, and a formatting or type error reported first would hide that.
 Add the same command to CI.
 
 ### 8. Build the product driver and the feature map
 
 Read references/product-driver.md.
-Write `docs/features.md` from assets/features.md: the features a user would name, from the critical journeys settled in discovery, each with one journey.
+Write `docs/features.md` from assets/features.md: the features a user would name, from the critical journeys settled in discovery, each with one journey name.
+In greenfield mode every feature is `planned`, and `mark` refuses a `built` one.
+In brownfield mode a feature the product already has is `built`, and the others are `planned`.
 Build the driver in the project's own toolchain: one command that runs a named journey against the built product and reports every step.
+Give it the `smoke` journey, which starts the product from a clean state, confirms it is up, and stops it.
+Write a journey for each `built` feature, and for no `planned` one: the slice that builds a feature adds its journey.
 Run each journey once and look at what it captured before trusting it.
 If the product cannot be driven from a command at all, record why and pass `--no-driver` in step 10; a library or a command-line tool does not qualify.
 
@@ -169,7 +193,7 @@ python3 .orchestrate/scaffold.py mark --mode <greenfield|brownfield> \
   --driver "<product driver command>"          # or --no-driver "<reason>"; add --invariants "<command>" when the contract has invariants
 ```
 
-The tool validates every artifact, runs the commands, confirms the driver lists every journey in the feature map, and writes `.orchestrate/scaffold.json` only if all of that passes.
+The tool validates every artifact, runs the commands, confirms the driver lists `smoke` and every built journey and no planned one, runs `smoke`, and writes `.orchestrate/scaffold.json` only if all of that passes.
 The marker records a hash of the installed tool, so `status` reports a copy that was modified afterward.
 Never write the marker by hand.
 
@@ -180,6 +204,7 @@ Completion is established by evidence from the tool, not by the files existing:
 1. `python3 .orchestrate/scaffold.py status` exits 0.
 2. The self-test output shows a planted violation rejected with its rule id.
 3. The verify command exits 0 on the unmodified tree.
+4. In greenfield mode, each file under the source roots is a module entry file or the smallest program, and none of them has product behavior. List the files in the report.
 
 Report any check you could not run and why.
 A check that could not run is not a pass.
@@ -200,6 +225,7 @@ Report:
 - The assumptions, deferred topics, and open questions from `docs/discovery.md`, each with its owner.
 - The module map and the forbidden edges the checker enforces, the invariants, and the risk surfaces.
 - The features and journeys the driver runs, or the reason there is no driver.
+- The planned features, as the next work: each one is built through the orchestrate skill.
 - The verify command and the techniques adopted, planned, and not applicable.
 - What the boundary checker cannot observe.
 - Anything left unverified.

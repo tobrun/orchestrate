@@ -2,6 +2,7 @@
 // the way a consumer would, and reports every step. See docs/features.md for the journeys.
 //
 //   node tools/driver/drive.mjs --list
+//   node tools/driver/drive.mjs smoke [--out DIR]
 //   node tools/driver/drive.mjs <journey> [--out DIR]
 //   node tools/driver/drive.mjs --all [--out DIR]
 import { mkdir, writeFile } from "node:fs/promises";
@@ -34,6 +35,13 @@ function expectStatus(ui, expected) {
 }
 
 const journeys = {
+  // Start-up check every driver has: the package loads and the modules wire and dispose cleanly.
+  smoke: [
+    {
+      name: "load the package and wire the three modules",
+      run: ({ ui }) => expectStatus(ui, "no frame yet"),
+    },
+  ],
   "move-view": [
     {
       name: "read the status before anything is drawn",

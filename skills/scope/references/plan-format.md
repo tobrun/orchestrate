@@ -78,7 +78,7 @@ A good slice leaves the project working on its own, delivers something observabl
 | Decisions | The decisions this slice implements, or `none` |
 | Size | Estimated changed lines, for example `~250` |
 | Reversibility | `two-way` when reverting the pull request restores the previous state, `one-way` when something cannot be put back once it merged and ran |
-| Features | Only in a project with `docs/features.md`: the features from that map this slice changes, by name, or `none` |
+| Features | Only in a project with `docs/features.md`: the features from that map this slice changes, by name, or `none`. A slice that builds a `planned` feature adds its journey to the driver and sets the feature to `built`. |
 | Oversize reason | Only for a slice above 400 lines that cannot be split without leaving the project broken in between |
 
 Each slice also states:

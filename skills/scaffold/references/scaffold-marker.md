@@ -52,7 +52,7 @@ It does not rerun the verify command; run the command from the marker when you n
 
 Read `commands.verify` to learn how to verify a change in this project.
 `commands.invariants` is present only when the contract declares invariants, and `commands.driver` only when the project has a product driver; without one the marker carries `no_driver_reason` instead.
-Run a journey with `<commands.driver> <journey>`; the journeys are listed in `docs/features.md`.
+Run a journey with `<commands.driver> <journey>`; the built journeys are listed in `docs/features.md`, and `<commands.driver> smoke` only starts the product.
 `tool_sha256` is the hash of `.orchestrate/scaffold.py` as installed.
 A marker written by an older version has none of these keys and stays valid.
 Read `skill_version` to detect a project scaffolded by an older version of the conventions.

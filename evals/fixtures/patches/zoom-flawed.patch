@@ -15,11 +15,11 @@ diff --git a/docs/features.md b/docs/features.md
 index 907ed73..9768d49 100644
 --- a/docs/features.md
 +++ b/docs/features.md
-@@ -11,3 +11,4 @@ The driver runs against the built package, so run `npm run build` first; `npm ru
- | ------------- | ------------- | -------------------------------------------------------------------------------- |
- | Move the view | move-view     | Move the viewport and read, on the status line, the frame that was drawn for it. |
- | Stop reacting | stop-reacting | Dispose the ui so its status line no longer changes when the view moves.         |
-+| Zoom the view | zoom-view     | Ask for a zoom level and read the frame drawn at that level, held to 0-22.       |
+@@ -12,3 +12,4 @@ The driver runs against the built package, so run `npm run build` first; `npm ru
+ | ------------- | ------------- | ------ | -------------------------------------------------------------------------------- |
+ | Move the view | move-view     | built  | Move the viewport and read, on the status line, the frame that was drawn for it. |
+ | Stop reacting | stop-reacting | built  | Dispose the ui so its status line no longer changes when the view moves.         |
++| Zoom the view | zoom-view     | built  | Ask for a zoom level and read the frame drawn at that level, held to 0-22.       |
 diff --git a/src/bus/messages.ts b/src/bus/messages.ts
 index f63c826..da7983a 100644
 --- a/src/bus/messages.ts

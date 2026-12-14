@@ -14,9 +14,16 @@ Write `docs/features.md` from assets/features.md.
 - A feature is something a user can do, named the way the user would name it: "Zoom to a level", not "ZoomController".
 - Take the features from the critical user journeys settled in discovery. Start with those; the map grows with the product.
 - One journey per feature, named in lowercase with dashes: `zoom-to-level`.
-- The third column says what the user can do, in a sentence. It is the vocabulary plans and reviews use.
+- The status is `planned` or `built`. A feature is `built` only when the product does it and its journey passes.
+- The last column says what the user can do, in a sentence. It is the vocabulary plans and reviews use.
 
-Plans cite features by name in each slice's `Features` field, and a slice that adds a feature adds its row and its journey in the same pull request.
+Scaffold builds no features.
+In a greenfield project every row starts `planned`, and `mark` refuses a `built` one.
+In a brownfield project the features the product already has are `built`.
+
+Plans cite features by name in each slice's `Features` field.
+The slice that builds a feature adds its journey to the driver and sets its row to `built` in the same pull request.
+A slice that adds a feature nobody planned adds its row too.
 
 ## The driver
 
@@ -27,8 +34,14 @@ The contract every skill relies on:
 
 | Invocation | Behavior |
 |---|---|
-| `<driver> --list` | Prints every journey name, one per line, and exits 0 |
+| `<driver> --list` | Prints `smoke` and every built journey, one per line, and exits 0. It does not print a planned journey. |
 | `<driver> <journey> [--out DIR]` | Builds or starts the product as a user would get it, walks the journey, writes captures into `DIR`, prints one JSON object, and exits 0 only if every step passed |
+| `<driver> smoke [--out DIR]` | Starts the product from a clean state, confirms it is up, and stops it. It checks no feature. |
+
+`smoke` is the only journey a driver has at greenfield scaffold time.
+It proves the driver can build, start, and stop the product before any feature exists.
+For a web application it opens the empty page, for a service it waits for the process to accept a connection, and for a library it loads each public entry.
+`mark` runs it and refuses the project when it does not pass.
 
 The JSON it prints:
 
@@ -65,8 +78,8 @@ What the surface means per kind of product:
 
 ## Wiring
 
-- The verify command runs every journey, so a broken journey fails the gate like a broken test.
-- `scaffold.py mark --driver "<command>"` runs `<command> --list` and refuses when a journey in `docs/features.md` is missing from it.
+- The verify command runs `smoke` and every built journey, so a broken journey fails the gate like a broken test.
+- `scaffold.py mark --driver "<command>"` runs `<command> --list` and refuses when `smoke` or a built journey is missing from it, or when it lists a planned journey. Then it runs `<command> smoke`.
 - The marker records the command; the verify skill's spec reviewer and the publish skill read it from there.
 
 ## When there is no driver

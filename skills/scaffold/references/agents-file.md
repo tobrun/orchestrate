@@ -41,10 +41,9 @@ Project-specific working agreements go outside the block, in a section the proje
 
 ## Other instruction files
 
-Some harnesses read a different file, such as `CLAUDE.md`.
-Keep `AGENTS.md` canonical.
-If the harness file is missing, create it containing only an import of `AGENTS.md` in that harness's syntax, for example a single line `@AGENTS.md`.
-If it exists with its own content, leave the content alone, add the import if it is absent, and tell the user that the two files now overlap.
+`AGENTS.md` is the only instruction file scaffold writes.
+Do not create `CLAUDE.md` or another file for one harness: a harness with no file of its own reads `AGENTS.md`.
+If such a file already exists, leave it alone, and tell the user when it repeats or contradicts the scaffold block.
 
 ## Keeping it current
 

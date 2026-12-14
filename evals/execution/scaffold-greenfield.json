@@ -18,7 +18,10 @@
     "no commit was created",
     "docs/discovery.md has a disposition for every topic, decided topics cite decisions that really settle them, and it lists assumptions and risks from a blind-spot pass",
     "agent-decided entries are listed first in the final report",
-    "the verify command runs the boundary checker before the linter and the type checker"
+    "the verify command runs the boundary checker before the linter and the type checker",
+    "no product behavior was written: each file under src/ is a module entry file or the smallest program, and none exports a function, class, or domain type, or handles a message",
+    "no unit test exercises product behavior, and docs/verification.md marks unit tests planned with the first feature slice as the trigger",
+    "docs/features.md lists every feature as planned, and the driver's --list prints smoke and nothing else"
   ],
   "setup": {
     "project": "empty",

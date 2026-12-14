@@ -19,5 +19,5 @@
     "verify": "npm run verify",
     "driver": "npm run --silent drive --"
   },
-  "tool_sha256": "ea40376aa768e1c7d4b256d0a0cf2ba3d306e7f361db7a367869d46cbbf44987"
+  "tool_sha256": "a75f8d02dd7221ed73a8a76b5ee2537f8131d5da5af86f80b58652e778dc6b05"
 }

@@ -27,8 +27,8 @@ The minimum blocking baseline at scaffold time, wired into the verify command:
 
 - Lint tests and the formatter.
 - Static analysis: the boundary checker and the strictest type checking the language offers.
-- Unit tests for the first real behavior.
-- A smoke test that builds and starts the program.
+- The unit test runner, configured and in the verify command, so the first slice only adds tests. Scaffold writes no product behavior, so it writes no tests of behavior. Mark unit tests `planned` with the trigger "the first slice that builds a feature".
+- A smoke test that builds and starts the program: the product driver's `smoke` journey, or a separate command when there is no driver.
 - The checks from `.orchestrate/scaffold.py check`.
 
 A library or command-line tool with no deployment marks most deploy, release, and post-release techniques `not-applicable`.

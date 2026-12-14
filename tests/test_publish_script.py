@@ -398,11 +398,13 @@ class JourneyTest(PublishCase):
     def setUp(self) -> None:
         super().setUp()
         (self.project / "docs" / "features.md").write_text(
-            "# Features\n\n| Feature | Journey | What the user can do |\n|---|---|---|\n| Toolbar | show-toolbar | See the toolbar. |\n")
+            "# Features\n\n| Feature | Journey | Status | What the user can do |\n|---|---|---|---|\n| Toolbar | show-toolbar | built | See the toolbar. |\n")
         (self.project / "tools").mkdir()
-        (self.project / "tools" / "driver.py").write_text("import sys\nif '--list' in sys.argv:\n    print('show-toolbar')\n")
+        (self.project / "tools" / "driver.py").write_text(
+            "import json, sys\nif '--list' in sys.argv:\n    print('smoke\\nshow-toolbar')\n"
+            "else:\n    print(json.dumps({'journey': sys.argv[1], 'status': 'passed', 'steps': []}))\n")
         self.driver = f'"{sys.executable}" tools/driver.py'
-        marked = self.mark("true", "greenfield", "--driver", self.driver)
+        marked = self.mark("true", "brownfield", "--driver", self.driver)
         self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "driver")

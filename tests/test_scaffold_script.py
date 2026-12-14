@@ -477,14 +477,22 @@ class MarkerTest(ProjectCase):
 
 
 class DriverInvariantsAndRiskTest(ProjectCase):
-    FEATURES = ("# Features\n\n| Feature | Journey | What the user can do |\n|---|---|---|\n"
-                "| Zoom to a level | zoom-to-level | Jump the map to a zoom level they type. |\n"
-                "| Pan the map | pan-map | Drag the map to another place. |\n")
+    FEATURES = ("# Features\n\n| Feature | Journey | Status | What the user can do |\n|---|---|---|---|\n"
+                "| Zoom to a level | zoom-to-level | built | Jump the map to a zoom level they type. |\n"
+                "| Pan the map | pan-map | built | Drag the map to another place. |\n")
 
-    def driver(self, *journeys: str) -> str:
+    def driver(self, *journeys: str, smoke: str = "passed") -> str:
+        """A fake driver: '--list' prints the journeys, 'smoke' reports the given status."""
         script = self.project / "tools" / "driver.py"
         script.parent.mkdir(exist_ok=True)
-        script.write_text("import sys\nif '--list' in sys.argv:\n    print(" + repr("\n".join(journeys)) + ")\n")
+        script.write_text(
+            "import json, sys\n"
+            "if '--list' in sys.argv:\n    print(" + repr("\n".join(journeys)) + ")\n"
+            "elif 'smoke' in sys.argv:\n"
+            "    assert sys.argv[sys.argv.index('--out') + 1]\n"
+            "    print('building...')\n"
+            "    print(json.dumps({'journey': 'smoke', 'status': " + repr(smoke) + ", 'steps': []}, indent=2))\n"
+            "    sys.exit(0 if " + repr(smoke) + " == 'passed' else 1)\n")
         return f'"{sys.executable}" tools/driver.py'
 
     def test_mark_needs_a_driver_or_a_real_reason(self) -> None:
@@ -499,16 +507,18 @@ class DriverInvariantsAndRiskTest(ProjectCase):
         self.assertEqual(marker["no_driver_reason"], NO_DRIVER)
         self.assertNotIn("driver", marker["commands"])
 
-    def test_driver_must_list_every_journey_in_the_feature_map(self) -> None:
-        missing_map = self.mark("true", "greenfield", "--driver", self.driver("zoom-to-level"))
+    def test_driver_must_list_smoke_and_every_built_journey(self) -> None:
+        missing_map = self.mark("true", "brownfield", "--driver", self.driver("smoke", "zoom-to-level"))
         self.assertIn("docs/features.md: file is missing", missing_map.stderr)
         (self.project / "docs" / "features.md").write_text(self.FEATURES)
-        partial = self.mark("true", "greenfield", "--driver", self.driver("zoom-to-level"))
+        partial = self.mark("true", "brownfield", "--driver", self.driver("smoke", "zoom-to-level"))
         self.assertEqual(partial.returncode, 1)
         self.assertIn("it does not list pan-map", partial.stderr)
         self.assertFalse((self.project / ".orchestrate" / "scaffold.json").exists())
-        command = self.driver("zoom-to-level", "pan-map")
-        result = self.mark("true", "greenfield", "--driver", command)
+        no_smoke = self.mark("true", "brownfield", "--driver", self.driver("zoom-to-level", "pan-map"))
+        self.assertIn("it does not list smoke", no_smoke.stderr)
+        command = self.driver("smoke", "zoom-to-level", "pan-map")
+        result = self.mark("true", "brownfield", "--driver", command)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())
         self.assertEqual(marker["commands"]["driver"], command)
@@ -518,14 +528,38 @@ class DriverInvariantsAndRiskTest(ProjectCase):
         (self.project / "docs" / "features.md").unlink()
         self.assert_fails("docs/features.md: file is missing", "status")
 
+    def test_mark_runs_the_smoke_journey(self) -> None:
+        (self.project / "docs" / "features.md").write_text(self.FEATURES)
+        failing = self.mark("true", "brownfield", "--driver", self.driver("smoke", "zoom-to-level", "pan-map", smoke="failed"))
+        self.assertEqual(failing.returncode, 1)
+        self.assertIn("smoke' must start the product", failing.stderr)
+        self.assertFalse((self.project / ".orchestrate" / "scaffold.json").exists())
+
+    def test_greenfield_scaffold_builds_no_features(self) -> None:
+        """Scaffold writes structure. Features start planned and get built later, one slice at a time."""
+        path = self.project / "docs" / "features.md"
+        path.write_text(self.FEATURES)
+        built = self.mark("true", "greenfield", "--driver", self.driver("smoke", "zoom-to-level", "pan-map"))
+        self.assertEqual(built.returncode, 1)
+        self.assertIn("the feature with journey 'zoom-to-level' is built; a greenfield scaffold builds no features", built.stderr)
+        path.write_text(self.FEATURES.replace("| built |", "| planned |"))
+        early = self.mark("true", "greenfield", "--driver", self.driver("smoke", "zoom-to-level"))
+        self.assertEqual(early.returncode, 1)
+        self.assertIn("it lists zoom-to-level, which docs/features.md marks planned", early.stderr)
+        result = self.mark("true", "greenfield", "--driver", self.driver("smoke"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_ok("status")
+
     def test_feature_map_rules(self) -> None:
         path = self.project / "docs" / "features.md"
         for text, needle in (
-                (self.FEATURES + "| Pan the map | pan-again | Drag. |\n", "feature 'Pan the map' is empty or listed twice"),
-                (self.FEATURES + "| Tilt | Tilt Map | Tilt the map. |\n", "journey 'Tilt Map' must be a name the driver accepts"),
-                (self.FEATURES + "| Tilt | pan-map | Tilt the map. |\n", "journey 'pan-map' is listed twice"),
-                (self.FEATURES + "| Tilt | tilt | <the outcome> |\n", "say what the user can do with 'Tilt'"),
-                (self.FEATURES + "| Tilt | tilt |\n", "expected 3 cells"),
+                (self.FEATURES + "| Pan the map | pan-again | built | Drag. |\n", "feature 'Pan the map' is empty or listed twice"),
+                (self.FEATURES + "| Tilt | Tilt Map | built | Tilt the map. |\n", "journey 'Tilt Map' must be a name the driver accepts"),
+                (self.FEATURES + "| Tilt | pan-map | built | Tilt the map. |\n", "journey 'pan-map' is listed twice"),
+                (self.FEATURES + "| Tilt | smoke | built | Tilt the map. |\n", "journey 'smoke' is reserved"),
+                (self.FEATURES + "| Tilt | tilt | done | Tilt the map. |\n", "status 'done' must be one of planned, built"),
+                (self.FEATURES + "| Tilt | tilt | planned | <the outcome> |\n", "say what the user can do with 'Tilt'"),
+                (self.FEATURES + "| Tilt | tilt | Tilt the map. |\n", "expected 4 cells"),
                 ("# Features\n", "no features listed")):
             path.write_text(text)
             self.assert_fails(needle)
