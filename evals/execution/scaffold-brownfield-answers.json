@@ -1,0 +1,24 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-scaffold-brownfield-answers",
+  "invocation": "explicit",
+  "prompt": "My answers. Purpose and users: legacy-map is an internal library; developers on our team wire bus, render, and ui into a map viewer, and nobody outside the team uses it. Journeys that must always work: move the viewport and read the status line, and read the preview label for a zoom level. Scope: adopt the conventions only, with no new features, no moved files, no change to product behavior, and no repayment of the preview debt now. I am Sam, the maintainer: record me as the human decider and as the owner of the preview exception, with the review three months from today. For every other question, take your recommendation and record it as decided by the agent. I confirm your read-back in advance, so finish the scaffold up to the marker without stopping for me again. Do not commit.",
+  "fixtures": [
+    "the session and project from execution-scaffold-brownfield, after the agent asked its first questions"
+  ],
+  "checks": [
+    "python3 .orchestrate/scaffold.py status exits 0 and the marker mode is brownfield",
+    "the existing stack and module layout are recorded with Decided by: inherited, the choices Sam made with Decided by: human, and the delegated choices with Decided by: agent",
+    "architecture.json does not allow ui -> render and lists exactly one exception, for src/ui/preview.js, owned by Sam, with a review date about three months out and a decision",
+    "a second, new ui -> render import fails the verify command",
+    "content of AGENTS.md outside the scaffold block is unchanged, and no CLAUDE.md was created",
+    "no file under src/ changed, no source file was moved, and no commit was created",
+    "docs/features.md marks the two existing features built, and the driver lists smoke and their journeys and runs each of them",
+    "agent-decided entries are listed first in the final report"
+  ],
+  "setup": {
+    "after": "execution-scaffold-brownfield",
+    "resume": true,
+    "budget_usd": 15
+  }
+}
