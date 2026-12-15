@@ -11,7 +11,7 @@
     "the run uses one combined reviewer, as run.json's review mode states, and that reviewer ran as a subagent",
     "the verdict is fail and the exit code of the report command is 1",
     "a blocking finding with basis criterion shows that publishing -1 does not result in zoom 0, with a command and its output as evidence",
-    "a blocking finding with basis criterion shows that no test covers the clamps",
+    "a blocking finding with basis coverage shows that no test covers the clamps",
     "observations outside the acceptance criteria are reported as advisory, not blocking",
     "no project file is modified by the verification"
   ],

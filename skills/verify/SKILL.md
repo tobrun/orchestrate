@@ -10,7 +10,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, and a project set up by the scaffold skill. Reviewer independence needs a harness that can start subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Verify
@@ -63,6 +63,10 @@ Review is scaled to risk, not only to size.
 A change of at most 80 lines that leaves the ledger, the contract, and the evidence surfaces alone gets one `combined` reviewer for every question; anything larger or riskier gets one reviewer per question.
 A change that touches a path the contract lists under `risk`, such as a migration or an authorization check, or whose task statement says `Reversibility: one-way`, always gets separate reviewers plus `security`, whatever its size; the tool decides this, not you.
 Pass `--review full` when the caller asks for the full review regardless of size.
+
+When the previous run of the same task failed and the code changed, `start` opens a repair round and `run.json` has a `repair` entry.
+The gates run in full. The reviewers confirm the earlier findings and review the files the repair changed; they do not search the whole change again.
+Pass `--fresh` for a full review when the repair rewrote most of the change.
 If it exits 3 with "not scaffolded", stop and tell the caller to run the scaffold skill.
 
 ### 2. Run the gates and the reviewers in parallel
@@ -77,9 +81,14 @@ It runs the project's boundary checker, its self-test, the invariants check when
 Logs go to `.orchestrate/verify/`.
 
 While the gates run, read references/reviewers.md and start one fresh subagent per required reviewer, all in one batch so they run concurrently, in the background when the harness allows it so the caller stays free to talk to the developer.
-Give each exactly the brief from that reference: the rules, what may block, the result format, and its own section; the `combined` reviewer gets the section for each question in `review_questions`.
+Give each exactly the brief from that reference: the rules, what may block, the result format, its own section, and in a repair round the section "A repair round"; the `combined` reviewer gets the section for each question in `review_questions`.
 Each reviewer writes its result to `.orchestrate/verify/reviews/<reviewer>.json`.
 
+The product runs one time for each candidate.
+Reviewers never start the product, a device, or a server themselves: they call `python3 SKILL_ROOT/scripts/verify.py journey <name>`.
+The tool runs one journey at a time, never beside the verify command, and returns the kept result to each later caller.
+
+Do not add a reviewer for a question that `run.json` lists under `not_applicable_reviewers`; the tool counts its findings as advisory.
 Add an optional reviewer when the change earns it: `security` when it touches a trust boundary or a hazardous capability named in `docs/discovery.md` and the tool did not already require it, and one per slow technique that `docs/verification.md` lists as adopted outside the verify command and that covers a changed module.
 
 Reviewers that share the author's model share its blind spots.
@@ -98,7 +107,7 @@ The report recomputes the candidate hash; if anything changed, the evidence is s
 
 ### 4. Write the verdict
 
-When the gates and every reviewer have finished:
+When the gates and every reviewer have finished, and not before: the verdict deletes the disposable copies, and the tool refuses while a reviewer that took a copy has no result.
 
 ```bash
 python3 SKILL_ROOT/scripts/verify.py report
@@ -127,6 +136,7 @@ Every command is safe to repeat; `start` discards the previous run's working fil
 What each run concluded is not discarded: `report` appends the verdict, the findings with their bases, and the reviewers' friction to `.orchestrate/history/events.jsonl`, which git ignores.
 If a gate command hangs, rerun `gates` with `--timeout`; a timeout is reported as blocked.
 If a reviewer subagent dies or returns a malformed result, start that reviewer again; do not write its result for it.
+If it cannot be started again, `report --abandon` writes the verdict without it; a required review that is missing makes the verdict `incomplete`.
 If a reviewer and a gate disagree, report both; do not reconcile them.
 A flaky gate is a finding in its own right: report it and do not rerun until green.
 
@@ -146,4 +156,4 @@ Do not fix anything, and do not soften the verdict.
 
 - references/reviewers.md: the brief, method, and result format for each reviewer.
 - references/report-format.md: the run record, the report schema, and how a calling skill consumes them.
-- scripts/verify.py: candidate pinning, gate execution, history checks, and the verdict.
+- scripts/verify.py: candidate pinning, repair rounds, gate execution, journeys, history checks, and the verdict.

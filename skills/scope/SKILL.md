@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git. Uses the decision ledger when the project was set up by the scaffold skill. Works best in a harness that can run subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Scope
@@ -72,7 +72,7 @@ Fill in the rest of the file:
 
 - Goal: the outcome and how the developer will see it worked.
 - Decisions: every choice the work requires, ordered top-down so each depends only on those above it, each with your recommendation already selected and the rejected options folded into a collapsed block.
-- Slices: pull requests of at most 400 changed lines, each with the files it touches, acceptance criteria as observations with concrete values, the evidence its pull request will show, whether it can be undone, and how.
+- Slices: pull requests of at most 400 changed lines outside tests, each with the files it touches, three to five acceptance criteria as observations of the product with concrete values, the evidence its pull request will show, whether it can be undone, and how.
 - Out of scope: what this deliberately does not do.
 
 Run `TOOL check` until only the challenge is missing, or until it passes for a plan that needs none.
@@ -91,7 +91,8 @@ TOOL challenge     # writes the slices alone to .claude/plans/<slug>.slices.md a
 Start one fresh subagent with the brief in references/plan-format.md and that file as its only input: not the goal, not the context, not your reasoning.
 It reports each criterion that is not observable, has no concrete value, or could pass with the feature broken, and writes `.claude/plans/<slug>.challenge.json`.
 For each finding, either rewrite the criterion and run the challenge again, or keep it and write why in the finding's `response`.
-`TOOL check` and `TOOL approve` refuse a plan whose slices were not challenged in their current wording, or with a finding left unanswered.
+`TOOL check` and `TOOL approve` refuse a plan with a criterion that was not challenged in its current wording, or with a finding left unanswered.
+A revision that only moves criteria between slices needs no new challenge.
 If the harness has no subagents, do the challenge yourself from the extracted file alone and record `"independence": "same-context"`.
 
 ### 5. Present it once

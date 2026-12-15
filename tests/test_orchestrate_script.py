@@ -194,7 +194,7 @@ class DirectSliceTest(OrchestrateCase):
         out = self.good("slice", "S1", "in-progress", "--direct")
         self.assertIn("you implement this slice yourself", out)
         self.assertEqual(self.fields("S1")["implementer"], "orchestrator")
-        self.assertRegex(self.good("status"), r"S1 \[in-progress\] Slice 1 \(implemented by you; 0 min since it started; 0 of 2 repairs used\)")
+        self.assertRegex(self.good("status"), r"S1 \[in-progress\] Slice 1 \(implemented by you; 0 min since it started; 0 failed verification\(s\) in a row, limit 2\)")
         event = [e for e in orchestrate.load_history(self.project) if e["event"] == "slice"][-1]
         self.assertEqual(event["implementer"], "orchestrator")
 
@@ -203,7 +203,7 @@ class DirectSliceTest(OrchestrateCase):
         self.assertNotIn("--direct", self.good("status"))
         self.good("slice", "S1", "in-progress")
         self.assertEqual(self.fields("S1")["implementer"], "subagent")
-        self.assertIn("(implemented by a subagent; 0 min since it started; 0 of 2 repairs used)", self.good("status"))
+        self.assertIn("(implemented by a subagent; 0 min since it started; 0 failed verification(s) in a row, limit 2)", self.good("status"))
 
     def test_direct_is_refused_for_a_large_a_one_way_or_a_parallel_slice(self) -> None:
         self.write_plan(plan())
@@ -228,8 +228,23 @@ class DirectSliceTest(OrchestrateCase):
         history = self.project / ".orchestrate" / "history" / "events.jsonl"
         fail = {"schema": "orchestrate-history/v1", "event": "verify-report", "verdict": "fail", "task_source": f".orchestrate/work/{self.slug}/S1-task.md"}
         with history.open("a") as handle:
-            handle.write(json.dumps(fail) + "\n" + json.dumps(fail) + "\n")
-        self.assertIn("2 of 2 repairs used; stop and bring the finding to the developer", self.good("status"))
+            handle.write(json.dumps(fail) + "\n")
+        self.bad("the limit of 2 is not reached", "allow-repair", "S1", "--reason", "go on", code=3)
+        with history.open("a") as handle:
+            handle.write(json.dumps(fail) + "\n")
+        status = self.good("status")
+        self.assertIn("2 failed verification(s) in a row, limit 2; stop and bring the findings to the developer", status)
+        self.assertIn("next: decide: S1 failed verification 2 times in a row. Do not repair it again.", status)
+        # The developer may allow one more round, and only one.
+        self.assertIn("one more repair allowed", self.good("allow-repair", "S1", "--reason", "The last gap is real; fix it."))
+        self.assertIn("next: implement: finish S1", self.good("status"))
+        with history.open("a") as handle:
+            handle.write(json.dumps(fail) + "\n")
+        self.assertIn("next: decide: S1 failed verification 3 times", self.good("status"))
+        # A pass ends the count.
+        with history.open("a") as handle:
+            handle.write(json.dumps({**fail, "verdict": "pass"}) + "\n" + json.dumps(fail) + "\n")
+        self.assertIn("1 failed verification(s) in a row", self.good("status"))
 
 
 class ParallelAndReversibilityTest(OrchestrateCase):
@@ -240,7 +255,7 @@ class ParallelAndReversibilityTest(OrchestrateCase):
         self.assertEqual(self.fields("S2")["status"], "planned")
         self.good("slice", "S3", "in-progress")
         task = (self.project / ".orchestrate" / "work" / self.slug / "S3-task.md").read_text()
-        self.assertIn("## Sibling slices open at the same time", task)
+        self.assertIn("## Sibling slices not merged yet", task)
         self.assertIn("- S1 [in-progress] Slice 1: src/ui/toolbar.ts, src/ui/index.ts", task)
 
     def test_a_dependency_orders_two_slices_that_share_files(self) -> None:
@@ -330,7 +345,8 @@ class HistoryAndStatsTest(OrchestrateCase):
         ]
         stats = orchestrate.gather_stats(events, "toolbar-constant")
         self.assertEqual((stats["verifications"], stats["slices_verified"], stats["first_pass"], stats["repairs"], stats["incomplete"]), (6, 3, 1, 3, 1))
-        self.assertEqual(stats["slices"]["toolbar-constant S1"], {"verifications": 3, "first_verdict": "fail", "passed": True, "repairs": 1, "implementer": "subagent"})
+        self.assertEqual(stats["slices"]["toolbar-constant S1"], {"verifications": 3, "first_verdict": "fail", "passed": True, "repairs": 1, "implementer": "subagent",
+                                                                 "failed_rounds": 0, "stop": False, "verify_seconds": None})
         self.assertEqual(stats["by_implementer"], {"orchestrator": {"slices": 1, "first_pass": 1, "repairs": 0},
                                                    "subagent": {"slices": 1, "first_pass": 0, "repairs": 1}})
         self.assertEqual(stats["stuck"], ["toolbar-constant S3"])
@@ -374,6 +390,15 @@ class SizeAndBacklogTest(OrchestrateCase):
         self.assertIn("split the slice", result.stderr)
         (self.project / "src" / "ui" / "big.ts").write_text("export const x = 1;\n" * 400)
         self.good("size")
+
+    def test_tests_and_fixtures_are_counted_apart_from_the_budget(self) -> None:
+        (self.project / "src" / "ui" / "big.ts").write_text("export const x = 1;\n" * 300)
+        (self.project / "src" / "ui" / "big.test.ts").write_text("it('x', () => {});\n" * 500)
+        (self.project / "tests").mkdir(exist_ok=True)
+        (self.project / "tests" / "test_big.py").write_text("pass\n" * 200)
+        out = self.good("size")
+        self.assertIn("300 changed line(s) against HEAD; budget 400 (700 line(s) of tests and fixtures", out)
+        self.assertIn("(test, not counted)", out)
 
     def test_backlog_does_not_count_toward_the_budget(self) -> None:
         (self.project / "docs" / "backlog.md").write_text("entry\n" * 500)

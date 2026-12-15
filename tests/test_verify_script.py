@@ -459,7 +459,8 @@ class ReportTest(VerifyCase):
         self.ready()
         self.all_reviews()
         cases = {
-            "basis must be one of criterion, decision, contract, regression, evidence, security": {},
+            "basis must be one of criterion, coverage, decision, contract, regression, evidence, security": {},
+            "criterion must quote the acceptance criterion ": {"basis": "coverage"},
             "criterion must quote the acceptance criterion": {"basis": "criterion"},
             "decision must name the accepted decision": {"basis": "decision", "decision": "the bus one"},
         }
@@ -513,6 +514,145 @@ class ReportTest(VerifyCase):
         result = self.verify("report")
         self.assertEqual(result.returncode, 3)
         self.assertIn("run 'verify.py start' first", result.stderr)
+
+
+GAP = {"severity": "blocking", "basis": "coverage", "criterion": "Add a toolbar constant to ui.", "summary": "No test covers the toolbar.",
+       "file": "src/ui/toolbar.ts", "line": 1, "evidence": "Deleted it; tests pass."}
+
+
+class RepairRoundTest(VerifyCase):
+    def fail_once(self) -> None:
+        self.change_source()
+        self.assertIsNone(self.start()["repair"])
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.all_reviews()
+        self.review("tests", "failed", [GAP])
+        self.report(1)
+
+    def repair(self) -> dict:
+        (self.project / "src" / "ui" / "toolbar.test.ts").write_text("it('exists', () => {});\n")
+        run = self.start()
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.all_reviews()
+        return run
+
+    def test_a_failed_run_of_the_same_task_opens_a_repair_round(self) -> None:
+        self.fail_once()
+        run = self.repair()
+        self.assertEqual(run["repair"]["round"], 2)
+        self.assertEqual(run["repair"]["changed_files"], ["src/ui/toolbar.test.ts"])
+        self.assertEqual([f["summary"] for f in run["repair"]["findings"]], ["No test covers the toolbar."])
+        self.assertNotIn("manifest", run)
+        report, _ = self.report(0)
+        self.assertEqual(report["repair"]["round"], 2)
+
+    def test_a_new_test_gap_outside_the_repair_does_not_block(self) -> None:
+        self.fail_once()
+        self.repair()
+        self.review("tests", "failed", [{**GAP, "summary": "No test pins the value 1."}])
+        report, out = self.report(0)
+        self.assertEqual(report["blocking"], [])
+        self.assertIn("repair round", report["advisory"][0]["demoted"])
+        self.assertEqual([r["status"] for r in report["reviews"] if r["reviewer"] == "tests"], ["passed"])
+        self.assertIn("advisory, reported as blocking [tests]", out)
+
+    def test_a_carried_finding_a_gap_in_the_repair_and_a_product_fault_still_block(self) -> None:
+        self.fail_once()
+        self.repair()
+        for finding in ({**GAP, "carried": True}, {**GAP, "file": "src/ui/toolbar.test.ts"}, {**GAP, "basis": "criterion"}):
+            self.review("tests", "failed", [finding])
+            self.assertEqual(len(self.report(1)[0]["blocking"]), 1, finding)
+
+    def test_fresh_another_task_or_a_pass_gives_a_full_review(self) -> None:
+        self.fail_once()
+        (self.project / "src" / "ui" / "toolbar.test.ts").write_text("it('exists', () => {});\n")
+        self.assertIsNone(self.start("--fresh")["repair"])
+        self.fail_again = self.verify("start", "--task-text", "Another task.", "--review", "full")
+        self.assertIsNone(json.loads((self.run_dir / "run.json").read_text())["repair"])
+
+    def test_the_round_counts_up(self) -> None:
+        self.fail_once()
+        self.repair()
+        self.review("tests", "failed", [{**GAP, "carried": True}])
+        self.report(1)
+        (self.project / "src" / "ui" / "toolbar.test.ts").write_text("it('exists', () => { expect(1).toBe(1); });\n")
+        self.assertEqual(self.start()["repair"]["round"], 3)
+
+    def test_a_question_the_tool_ruled_out_cannot_block(self) -> None:
+        (self.project / "docs" / "notes.md").write_text("A note.\n")
+        run = self.start()
+        self.assertIn("tests", run["not_applicable_reviewers"])
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.all_reviews()
+        self.review("tests", "failed", [{**GAP, "basis": "criterion"}])
+        report, _ = self.report(0)
+        self.assertIn("not applicable", report["advisory"][0]["demoted"])
+
+    def test_no_verdict_while_a_reviewer_with_a_copy_has_no_result(self) -> None:
+        self.change_source()
+        self.start()
+        self.assertEqual(self.verify("gates").returncode, 0)
+        copy = Path(self.verify("scratch", "--name", "security").stdout.strip())
+        self.all_reviews()
+        refused = self.verify("report")
+        self.assertEqual(refused.returncode, 3)
+        self.assertIn("security took a disposable copy", refused.stderr)
+        self.assertTrue(copy.is_dir() and not (self.run_dir / "report.json").exists())
+        self.assertEqual(self.verify("report", "--abandon").returncode, 0)
+        self.assertFalse(copy.exists())
+
+
+class JourneyTest(VerifyCase):
+    def setUp(self) -> None:
+        super().setUp()
+        script = self.project / "tools" / "driver.py"
+        script.parent.mkdir(exist_ok=True)
+        script.write_text(
+            "import json, pathlib, sys\n"
+            "if sys.argv[1] == '--list':\n    print('smoke'); sys.exit(0)\n"
+            "out = pathlib.Path(sys.argv[sys.argv.index('--out') + 1]) if '--out' in sys.argv else None\n"
+            "if out:\n    (out / 'ran').open('a').write('x')\n"
+            "broken = pathlib.Path('src/ui/broken').exists()\n"
+            "print('building...')\n"
+            "print(json.dumps({'journey': sys.argv[1], 'status': 'failed' if broken else 'passed', 'steps': []}, indent=2))\n"
+            "sys.exit(1 if broken else 0)\n")
+        (self.project / "docs" / "features.md").write_text(
+            "# Features\n\n| Feature | Journey | Status | What the user can do |\n|---|---|---|---|\n"
+            "| Zoom to a level | zoom-to-level | planned | Jump the map to a zoom level they type. |\n")
+        marked = self.mark("true", "greenfield", "--driver", f'"{sys.executable}" tools/driver.py')
+        self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "driver")
+        self.change_source()
+        self.start()
+
+    def test_a_journey_runs_once_for_a_candidate(self) -> None:
+        first = self.verify("journey", "smoke")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        again = json.loads(self.verify("journey", "smoke").stdout)
+        self.assertTrue(again["reused"])
+        self.assertEqual(again["output"]["status"], "passed")
+        self.assertEqual((self.run_dir / "journeys" / "smoke" / "ran").read_text(), "x")
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.all_reviews()
+        report, _ = self.report(0)
+        self.assertEqual([(j["journey"], j["status"], j["current"]) for j in report["journeys"]], [("smoke", "passed", True)])
+
+    def test_a_probe_runs_in_a_copy_and_is_not_kept(self) -> None:
+        copy = Path(self.verify("scratch", "--name", "spec").stdout.strip())
+        (copy / "src" / "ui" / "broken").write_text("")
+        probe = self.verify("journey", "smoke", "--in", str(copy))
+        self.assertEqual(probe.returncode, 1, probe.stdout + probe.stderr)
+        self.assertEqual(json.loads(probe.stdout)["output"]["status"], "failed")
+        self.assertFalse((self.run_dir / "journeys").exists())
+        self.assertEqual(self.verify("journey", "smoke", "--in", str(self.project.parent)).returncode, 3)
+
+    def test_a_new_run_discards_the_journey_of_the_old_candidate(self) -> None:
+        self.verify("journey", "smoke")
+        (self.project / "src" / "ui" / "toolbar.ts").write_text("export const toolbar = 2;\n")
+        self.start()
+        self.assertFalse((self.run_dir / "journeys").exists())
+        self.assertEqual(self.verify("journey", "Bad Name").returncode, 3)
 
 
 class ShippedVerifyContentTest(VerifyCase):

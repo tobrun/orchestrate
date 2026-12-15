@@ -5,6 +5,7 @@ Created 2026-12-11.
 Entries B-0001 to B-0020 were implemented on 2026-12-11 in version 0.2.0; each entry's Status and Resolution say what was done and what is still unmeasured.
 B-0021 to B-0023 were found during that work.
 B-0024 to B-0031 were added on 2026-12-12 from `[MARTIN]`, an Anthropic post on harness structure that newer models no longer need, and from a prompt audit run against the current model; they are in version 0.3.0.
+B-0033 to B-0040 were added on 2026-12-15 from the run history of a first real plan, where reviews did not settle; they are in version 0.4.0.
 
 Each entry states the gap as it exists in this repository, a proposal, and the talks that motivate it.
 Source keys such as `[TAN]` resolve in the Sources table at the end.
@@ -48,6 +49,14 @@ Priority: P1 changes whether the system can be trusted or improved at all, P2 is
 | B-0030 | P2 | Audit the skill text against the current model | all skills | done, one proposal waits for the developer |
 | B-0031 | P2 | A harness failure was graded as a failed selection | evals | done |
 | B-0032 | P2 | Checks that fail or flip in every run | orchestrate, scaffold, evals | open |
+| B-0033 | P1 | A review that never settles: test gaps found one at a time | verify | done |
+| B-0034 | P1 | A repair round checks the repair and does not search again | verify | done |
+| B-0035 | P1 | The repair limit counts failed rounds and stops the slice | orchestrate | done |
+| B-0036 | P2 | Acceptance criteria about the product, and few of them | scope | done |
+| B-0037 | P2 | The product runs once for each candidate, one run at a time | verify, scaffold | done |
+| B-0038 | P2 | A question the tool ruled out cannot block | verify | done |
+| B-0039 | P2 | Tests outside the size budget, and a challenge that survives a split | orchestrate, scope | done |
+| B-0040 | P3 | Repeated reviewer friction: the manifest, build caches, stale siblings | verify, orchestrate | done |
 
 ## B-0001: Keep run history instead of discarding it
 
@@ -680,6 +689,38 @@ Proposal: decide whether the progress rule is worth keeping; the prompt audit (B
 If it stays, enforce it where it can be checked, and if it goes, change the check to ask only for the concrete items.
 For the scaffold checks, make `scaffold.py check` refuse an `adopted` row whose evidence names no command, and say in the brownfield step that a stack found in the repository is inherited even when the developer confirms it.
 Measure each with three trials of the affected case.
+
+## B-0033 to B-0040: what one real plan showed
+
+- Status: done in version 0.4.0; the selection and execution evaluations were not run again
+- Evidence: the run history of one project, ten slices, 14 and 15 December 2026: 25 verifications, 14 of them failed
+
+What the history showed:
+
+- 11 of the first 13 failed verifications were blocked by the tests reviewer with "No test fails when ...", basis `criterion`. In 10 of those 11 the spec reviewer passed the same code.
+- Three slices failed three times each, with a different finding each time. The limit of two repairs applied to "the same finding", so it never applied.
+- The slices had 17 to 22 acceptance criteria, several with a list of what the tests must prove. Each exact value became a thing a mutation could break.
+- Repairs added tests and took slices from 149 to 558 and from 418 to 643 lines. 39 of 75 size checks were over 400. One slice needed three splits and three challenges before it started.
+- Reviewers reported busy ports, a shared emulator, a build daemon stopped by another reviewer, and a verdict written before a reviewer finished.
+- On three slices the `tests` reviewer was added although `run.json` listed it as not applicable, and its findings blocked.
+- The same friction came back many times: `run.json` too large to read because of the manifest, build results served from a cache, and siblings called "not merged" that were in the base.
+
+What changed:
+
+- B-0033: the basis `criterion` now means an unmet criterion. A new basis, `coverage`, means that no test exercises a criterion at all. The tests reviewer checks each mapping once, with one direct mutation for each criterion, and reports every other surviving mutation as advisory. `skills/verify/references/reviewers.md`.
+- B-0034: `verify.py start` opens a repair round after a failed run of the same task. Reviewers confirm the earlier findings and review the changed files. The tool counts a new `coverage` finding outside those files as advisory. Findings about the product block in every round. `--fresh` gives a full review.
+- B-0035: `orchestrate.py status` counts failed verifications in a row, for any reason. At two its next action is `decide`. `allow-repair` records that the developer allows one more round.
+- B-0036: `plan-format.md` asks for three to five criteria about the product, none about the tests, and no tuning values. The challenge brief asks for clearer criteria, not more. `scope.py check` prints a note above seven.
+- B-0037: `verify.py journey` runs one journey at a time, never beside the verify command, and keeps the result for the candidate. `report` refuses while a reviewer that took a copy has no result. `product-driver.md` asks for a driver that owns its ports and device, fails fast, and has fast tests.
+- B-0038: `report` counts the findings of a reviewer from `not_applicable_reviewers` as advisory.
+- B-0039: `orchestrate.py size` counts tests and fixtures apart from the budget. A challenge covers criteria, so a criterion that moves unchanged to another slice stays challenged.
+- B-0040: the manifest moved to `manifest.json`. The reviewer rules name build caches, time limits, and shared resources. The task statement no longer says that every listed sibling is unmerged.
+
+Open:
+
+- Whether the driver and other tooling outside the source roots should get a `tests` review. Today the tool rules the question out for them.
+- An execution case for a repair round. The runner cannot apply a second patch to a chained case yet.
+- Measure the change: the next plan should show fewer repairs for each slice and no slice at the limit.
 
 ## Already aligned, no action
 

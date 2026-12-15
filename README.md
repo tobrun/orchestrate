@@ -31,7 +31,7 @@ Each pull request shows the change as it works.
 
 - Each decision goes into an append-only ledger before code depends on it. When a request conflicts with a decision, the agent stops and asks you.
 - Module boundaries are code. A static checker for your project fails the build on a forbidden import. Its message names the rule, the correct route, and the decision.
-- Each change is a pull request of 400 changed lines or fewer. Reviewer agents that did not write the change examine it.
+- Each change is a pull request of 400 changed lines or fewer, tests not counted. Reviewer agents that did not write the change examine it.
 - Each pull request shows the change as it works from end to end. The evidence is bound to the commit.
 - Each run is recorded. The `retro` skill proposes a check for each problem that occurs again.
 

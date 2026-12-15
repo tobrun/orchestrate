@@ -6,8 +6,8 @@ Small pull requests are reviewed sooner and more carefully, fail verification fo
 ## Cutting slices
 
 The scope skill cuts the slices when it writes the plan; this is how to judge and repair them during implementation.
-Target 200 to 400 changed lines per slice, tests included; lock files, generated code, and `docs/backlog.md` are not counted.
-`orchestrate.py size` measures it.
+Target 200 to 400 changed lines per slice. Tests, fixtures, lock files, generated code, and `docs/backlog.md` are not counted.
+`orchestrate.py size` measures it and prints the test lines apart, so a repair that adds tests does not force a split.
 
 A good slice:
 
@@ -30,6 +30,7 @@ Write acceptance criteria as observations with concrete values: "publishing zoom
 They become the task statement for verification and the claims the pull request's evidence must show, so write them before any code exists and do not adjust them to fit what was built.
 
 If a finished slice is over budget, split it at a seam that can be verified alone, and have the scope skill revise the plan's slices so the developer sees the new cut.
+Move the criteria to the new slices unchanged where you can: a criterion that keeps its wording keeps its challenge.
 Never split off a slice that carries only backlog entries or other bookkeeping.
 An oversize slice is allowed only when a split would leave the project broken in between, with the reason recorded in the slice's `Oversize reason` field.
 
@@ -38,7 +39,7 @@ An oversize slice is allowed only when a split would leave the project broken in
 `Depends on` between slices states what must exist first.
 
 - Independent slices can be implemented in parallel, each in its own worktree and branch from the base. Independent means their `Files` do not overlap: `slice S<n> in-progress` refuses a slice that shares a file with another slice in progress unless `Depends on` orders the two.
-- Two parallel slices can merge cleanly and still contradict each other, for example by choosing different names for one concept. The task statement lists the sibling slices that are open, and the decisions reviewer checks against them.
+- Two parallel slices can merge cleanly and still contradict each other, for example by choosing different names for one concept. The task statement lists the sibling slices that are not merged, and the decisions reviewer checks against them.
 - A verdict describes a candidate on a base. When any slice merges, `slice S<n> merged` lists every other verified or published slice: rebase each on the new base and verify it again, stacked or not.
 - A slice that depends on an unmerged slice is stacked: branch from that slice's branch, verify with that branch as the base, and publish with it as the target. Say so in the description.
 - When the lower slice merges, the upper pull request is retargeted to the default branch. If the lower slice changes in review, rebase the upper one and verify it again; its old verdict describes other code.
@@ -61,11 +62,20 @@ Steps 6 and 8 refuse unless the verify verdict is `pass` and the publish result 
 
 ### When verification fails
 
-Repair the blocking findings, then verify the new candidate from the start.
+Repair the blocking findings, then invoke the verify skill again.
 A repair goes to whoever implements the slice: a repair subagent for a delegated slice, you for a direct one.
-`orchestrate.py status` shows the repairs a slice has used out of two, and `orchestrate.py stats` shows the count per slice and per implementer from the run history.
-If the same finding survives two repairs, stop: the task statement or a decision is probably wrong, and that is the developer's call.
+The verify skill knows that the new run follows a failed one for the same task. It opens a repair round: the gates run in full, and the reviewers confirm the earlier findings and review what the repair changed. They do not search the whole slice again, so a repair cannot bring a new test gap from old code.
+
+The limit is two failed verifications in a row, for any reason, not two of the same finding.
+`orchestrate.py status` counts them from the run history. At the limit its next action is `decide`, and you stop repairing.
+Bring the developer the open blocking findings, what each repair tried, and the choice:
+
+- Change the criterion or the plan through the scope skill, when the finding shows that the task asks for the wrong thing or for too much.
+- Allow one more repair. Record it with `orchestrate.py allow-repair S<n> --reason "<their words>"`. It holds for one round.
+
+Any other choice is the developer's to make and yours to log with `orchestrate.py log --kind correction`.
 Never clear a finding by loosening the check that raised it.
+`orchestrate.py stats` shows the count per slice and per implementer, and the longest run of the verify command for each slice.
 
 A finding that is real but outside the slice's acceptance criteria does not block the slice; log it.
 The verdict is the verify skill's, though: you do not overrule a `fail`.

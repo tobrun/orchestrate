@@ -102,3 +102,11 @@ One command runs every adopted pre-production technique that is fast enough to b
 Name it in the plan, in AGENTS.md, and in CI.
 Slower techniques, such as mutation or soak tests, get their own named command and cadence, stated in the evidence column.
 A required check that is skipped or cannot run is a failure, not a pass.
+
+The verify command runs in every verification and after every repair, so its time is paid many times in one slice.
+State a time budget for it in `docs/verification.md`, for example 60 seconds without the journeys.
+When a slice takes it past the budget, make the tests faster or move the slow technique to its own command; `orchestrate.py stats` shows the longest run for each slice.
+
+Mutation testing belongs here as a technique with a tool and a threshold, when the project wants that assurance.
+A tool gives the same surviving set each time, so the gaps can be closed once.
+A reviewer that mutates by hand finds a different set each time; the verify skill limits that to one check for each acceptance criterion.

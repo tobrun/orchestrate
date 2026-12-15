@@ -27,6 +27,7 @@ PROGRAMS = {"git", "gh"}
 PROJECT_COMMANDS = {
     ("skills/scaffold/scripts/scaffold.py", "cmd_mark"): "runs the verify, boundary, invariants, and driver commands the developer passed to 'mark'",
     ("skills/verify/scripts/verify.py", "cmd_gates"): "runs the gate commands the scaffold marker recorded",
+    ("skills/verify/scripts/verify.py", "cmd_journey"): "runs the product driver the scaffold marker recorded, with a journey name the tool checked",
 }
 # Wrappers that pass their arguments straight to subprocess: every caller is checked instead.
 WRAPPERS = {("skills/publish/scripts/publish.py", "run")}

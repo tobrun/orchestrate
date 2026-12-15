@@ -244,6 +244,30 @@ class ChallengeTest(ScopeCase):
         self.plan_file.write_text(plan().replace("equals 1.", "equals 2."))
         self.bad("the slices changed since their criteria were challenged", "approve")
 
+    def test_criteria_that_move_unchanged_stay_challenged(self) -> None:
+        self.good("start", "Toolbar constant")
+        self.plan_file = self.project / ".claude" / "plans" / f"{self.slug}.md"
+        self.plan_file.write_text(plan())
+        self.good("challenge")
+        write_challenge(self.plan_file)
+        self.good("check")
+        # A new estimate and a new title change the extract, and no criterion.
+        moved = plan().replace("### S1: Slice 1", "### S1: The first half").replace("- Size: ~120", "- Size: ~90", 1)
+        self.assertNotEqual(moved, plan())
+        self.plan_file.write_text(moved)
+        self.good("check")
+        self.good("approve")
+        # A reworded criterion is a new criterion.
+        self.plan_file.write_text(moved.replace("equals 1.", "equals 2."))
+        self.bad("1 criterion or criteria are new or reworded", "check")
+
+    def test_check_says_when_a_slice_has_many_criteria(self) -> None:
+        many = plan().replace("- The toolbar constant equals 1.", "\n".join(f"- The toolbar constant {n} equals {n}." for n in range(9)), 1)
+        self.open_plan(many)
+        result = self.scope("check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("note: S1 has 9 acceptance criteria", result.stderr)
+
     def test_the_smallest_plan_needs_no_challenge(self) -> None:
         small = plan("", slice_(1, decisions="none", size="~12"))
         self.good("start", "Toolbar constant")

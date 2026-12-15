@@ -1,6 +1,6 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "orchestrate",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Agentic orchestration: scaffold a project, then research, plan, implement, verify, and publish work as small pull requests, and learn from each run"
 }

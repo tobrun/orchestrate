@@ -32,7 +32,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 LEDGER = "docs/decisions.md"
 ARCHITECTURE_DOC = "docs/architecture.md"

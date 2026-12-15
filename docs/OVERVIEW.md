@@ -48,7 +48,7 @@ A plan is one decision document.
 Every decision has a default already chosen, with alternatives collapsed, so the developer approves it whole or changes single decisions.
 Changing a decision keeps the ones above it and marks everything that rests on it for re-evaluation.
 
-A slice is one pull request of at most 400 changed lines with observable acceptance criteria.
+A slice is one pull request of at most 400 changed lines, tests not counted, with a few observable acceptance criteria.
 Those criteria become the task statement for whoever implements the slice, the bar for the reviewers, and the claims the pull request's evidence must show.
 Before the developer sees the plan, unless it is one small two-way slice with no decisions, a fresh subagent that reads only the slices challenges each criterion: could it pass while the feature is broken?
 Each slice also says which files it touches, whether it can be undone once merged, and how.

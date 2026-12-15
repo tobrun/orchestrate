@@ -65,6 +65,9 @@ Requirements:
 4. Be deterministic: fixed fixtures, fixed viewport, no dependence on the clock or the network beyond the product itself.
 5. Start from a clean state and leave nothing running.
 6. Write only into `--out`, so a journey can run while the verify and publish skills have the code pinned.
+7. Own what it starts. Use a free port and a device or instance of its own, not a fixed one that another process can hold. The verify skill runs one journey at a time, but a developer or another tool can run beside it.
+8. Fail fast. Give each wait a short limit that fits a healthy machine, and make the limit a setting. A boot that waits five minutes before it fails costs five minutes in every review that meets it.
+9. Make "clean state" mean the product's state: clear the product's data. Do not erase and boot a whole device or machine for each run when a clean product on a warm device shows the same thing.
 
 What the surface means per kind of product:
 
@@ -75,6 +78,16 @@ What the surface means per kind of product:
 | Library | A small runnable example per journey, against the built package, with its output captured |
 | Service | Real requests against a locally started instance, with requests and responses captured |
 | Mobile or desktop application | The platform's simulator or automation tool, with its recorder |
+
+## Tests of the driver
+
+The driver is project code, so it has tests, and they run in the verify command with every change.
+Keep them fast, or every verification and every repair pays for them.
+
+- Test the driver's logic in process: parsing, step order, the decisions on what was observed. Give it a fake of the platform tool as an object or a function, not as a second program.
+- Start a real process, a real device, or a real port only in a journey. A test that binds a fixed port collides with a journey that runs at the same time.
+- A test of one step runs that step, not the whole journey before it.
+- Each test that waits has a time limit, so a broken wait fails in seconds.
 
 ## Wiring
 

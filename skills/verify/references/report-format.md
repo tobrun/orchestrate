@@ -6,7 +6,9 @@ Each verdict is also appended, in condensed form, to `.orchestrate/history/event
 
 | File | Written by | Holds |
 |---|---|---|
-| `run.json` | `start` | The pinned candidate, the base, changed files, modules and line count, gate commands, the review mode with its reason, the questions to answer, required reviewers, attention list, risk surfaces touched, reversibility, the product driver, and the second harness when one was named |
+| `manifest.json` | `start` | The content hash of every file of the candidate. It is large; no reviewer needs it |
+| `journeys/<name>/` | `journey` | One journey's captures and `result.json`: the exit code, the seconds, and the JSON the driver printed |
+| `run.json` | `start` | The pinned candidate, the base, changed files, modules and line count, gate commands, the review mode with its reason, the questions to answer, required reviewers, attention list, risk surfaces touched, reversibility, the product driver, the second harness when one was named, and `repair` in a repair round |
 | `task.md` | `start` | The task statement the caller supplied |
 | `<gate>.log` | `gates` | Full output of each gate command |
 | `gates.json` | `gates` | Status of each gate |
@@ -27,11 +29,31 @@ Act on the verdict as follows:
 | Verdict | The caller should |
 |---|---|
 | `pass` | Proceed. Surface advisory findings to the user. |
-| `fail` | Repair the blocking findings and failed gates, then verify the new candidate from the start. Never edit a test, rule, or exception to clear a finding unless the finding says the test or rule is wrong. |
+| `fail` | Repair the blocking findings and failed gates, then verify the new candidate. Never edit a test, rule, or exception to clear a finding unless the finding says the test or rule is wrong. |
 | `incomplete` | Close each listed gap, or hand the decision to a human. Do not treat it as a pass. |
 
 Bound the repair loop.
-If the same finding survives two repairs, stop and escalate to the user; the task or a decision is probably wrong, not the code.
+When a task has failed verification two times, for any reason, stop and bring the open findings to the user; the task or a decision is probably wrong, not the code.
+
+## Repair rounds
+
+`start` keeps what the previous run concluded when that run failed, the task and the base are the same, and the code changed.
+The new run is then a repair round, and `run.json` says so:
+
+```text
+"repair": {
+  "round": 2,
+  "previous_candidate": "9f2c...",
+  "changed_files": ["src/sync/merge.ts", "src/sync/merge.test.ts"],
+  "findings": [{"reviewer": "tests", "basis": "coverage", "criterion": "...", "summary": "...", "file": "src/sync/merge.ts", "line": 48, "evidence": "..."}],
+  "failed_gates": []
+}
+```
+
+The gates run in full in every round.
+The reviewers confirm the earlier findings and review the changed files; references/reviewers.md has their rules.
+A new `coverage` finding outside `changed_files`, not marked `carried`, counts as advisory, with the reason under `demoted`.
+`start --fresh` opens a full review instead, for example after a repair that rewrote most of the change.
 
 ## report.json
 
@@ -54,8 +76,10 @@ If the same finding survives two repairs, stop and escalate to the user; the tas
     {"reviewer": "tests", "status": "failed", "independence": "subagent", "summary": "...", "checked": ["..."]}
   ],
   "not_applicable_reviewers": [],
+  "repair": null,
+  "journeys": [{"journey": "zoom-to-level", "status": "passed", "seconds": 12.4, "current": true}],
   "blocking": [
-    {"reviewer": "tests", "severity": "blocking", "basis": "criterion", "criterion": "...", "summary": "...", "file": "src/sync/merge.ts", "line": 48, "evidence": "..."}
+    {"reviewer": "tests", "severity": "blocking", "basis": "coverage", "criterion": "...", "summary": "...", "file": "src/sync/merge.ts", "line": 48, "evidence": "..."}
   ],
   "advisory": [],
   "friction": [{"reviewer": "tests", "text": "npm test takes four minutes because the fixture server starts per file."}],
@@ -73,6 +97,9 @@ If the same finding survives two repairs, stop and escalate to the user; the tas
 - `notes` carries caveats that do not change the verdict, such as reduced reviewer independence.
 - `friction` is what reviewers said slowed them down or was wrong in their instructions. It never affects the verdict; the caller logs it.
 - `risk` lists the surfaces from the contract's `risk` list that the change touches, and `reversibility` and `undo` repeat what the task statement says. The publish skill renders them at the top of the description.
+- `repair` repeats the entry from `run.json`, and is `null` for a first review.
+- `journeys` lists each journey the `journey` command ran, with its seconds. `current` is false for a result from an earlier candidate.
+- An advisory finding with `demoted` was reported as blocking; the text says why it does not block.
 - `reviews[].model` is present when a reviewer recorded the model that ran it.
 
 ## How the verdict is computed
@@ -82,7 +109,11 @@ If the same finding survives two repairs, stop and escalate to the user; the tas
 3. Otherwise `pass`.
 
 Required reviewers are `spec` and `decisions` always, plus `tests` and `architecture` when the change touches a file under the source roots or `architecture.json`, plus `security` when the change touches a risk surface from the contract or the task statement marks it one-way.
-Optional reviewers count the same way once their result file exists.
+The optional reviewers that the verify skill names count the same way once their result file exists: `security` and a technique reviewer.
+A result from a reviewer that `run.json` lists under `not_applicable_reviewers` is recorded, and its findings count as advisory.
+
+`report` refuses to write a verdict while a reviewer that took a disposable copy has no result file, because the verdict deletes the copies.
+Pass `--abandon` only when that reviewer died.
 
 ## The attention list
 

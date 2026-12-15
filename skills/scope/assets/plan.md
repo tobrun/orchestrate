@@ -44,21 +44,21 @@ Accept the plan as a whole, or change any decision; decisions above it stay acce
 
 ## Slices
 
-Each slice is one pull request of at most 400 changed lines that can be reviewed and verified on its own.
+Each slice is one pull request of at most 400 changed lines, tests not counted, that can be reviewed and verified on its own.
 
 ### S1: {{ what this pull request delivers }}
 
 - Status: planned
 - Depends on: none
 - Decisions: {{ P1, or none }}
-- Size: ~{{ estimated changed lines }}
+- Size: ~{{ estimated changed lines outside tests }}
 - Reversibility: {{ two-way, or one-way when it cannot be undone once merged and run }}
 
 Files: {{ the paths this slice will create or change, comma-separated }}
 
 Acceptance:
 
-- {{ an observation a person could make of the finished slice, with concrete values }}
+- {{ an observation a user or caller could make of the finished slice, with concrete values; three to five in a slice, none about the tests }}
 
 Evidence: {{ what the pull request will show: the screen, command, or example that demonstrates the acceptance criteria }}
 

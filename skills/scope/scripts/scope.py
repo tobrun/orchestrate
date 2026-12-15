@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 PLANS_DIR = ".claude/plans"
 LEDGER = "docs/decisions.md"
@@ -49,6 +49,9 @@ SLICE_BUDGET = 400
 # A plan this small is one the developer reads whole when approving it, so a separate challenge of its criteria adds
 # a subagent and no second reader. The orchestrate and verify skills use the same number for a small change.
 SMALL_PLAN_LIMIT = 80
+# Above this many acceptance criteria a slice is either too large or its criteria describe the implementation.
+# Every criterion is something verification can block on, so the tool says so; it does not refuse.
+CRITERIA_NOTE_ABOVE = 7
 PLAN_STATUSES = ("draft", "approved")
 DECISION_STATUSES = ("proposed", "accepted", "needs-input", "invalidated")
 SLICE_STATUSES = ("planned", "in-progress", "verified", "published", "merged")
@@ -205,6 +208,26 @@ class Plan:
                 if path and "{{" not in path:
                     found.append(path)
         return found
+
+    def criteria(self, item: dict) -> list[str]:
+        """A slice's acceptance criteria: the bullets under 'Acceptance:', each with its continuation lines."""
+        found: list[str] = []
+        collecting = False
+        for line in self.raw(item):
+            stripped = line.strip()
+            if stripped.startswith("Acceptance:"):
+                collecting = True
+            elif collecting and stripped.startswith(("- ", "* ")):
+                found.append(stripped[2:].strip())
+            elif collecting and stripped and line[:1].isspace() and found:
+                found[-1] += " " + stripped
+            elif collecting and stripped:
+                break
+        return found
+
+    def criteria_hashes(self) -> list[str]:
+        """One hash for each criterion in the plan, whichever slice holds it, with spacing ignored."""
+        return sorted({hashlib.sha256(" ".join(text.split()).encode()).hexdigest() for item in self.of("S") for text in self.criteria(item)})
 
     def slices_text(self) -> str:
         """The Slices section as it was challenged: everything but the fields implementation moves."""
@@ -393,6 +416,20 @@ def challenge_path(plan: Plan) -> Path:
     return plan.path.with_suffix(".challenge.json")
 
 
+def challenged_path(plan: Plan) -> Path:
+    """What each 'challenge' extract held: its hash, and the hash of each criterion in it."""
+    return plan.path.with_suffix(".challenged.json")
+
+
+def challenged_extracts(plan: Plan) -> dict:
+    try:
+        data = json.loads(challenged_path(plan).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    extracts = data.get("extracts") if isinstance(data, dict) else None
+    return extracts if isinstance(extracts, dict) else {}
+
+
 def challenge_required(plan: Plan) -> bool:
     """False only for the smallest plan: one two-way slice of at most SMALL_PLAN_LIMIT estimated lines, with no decision to make."""
     slices = plan.of("S")
@@ -416,8 +453,14 @@ def challenge_errors(plan: Plan) -> list[str]:
         return [f"{path.name} is not valid JSON: {exc}"]
     if not isinstance(result, dict) or result.get("schema") != CHALLENGE_SCHEMA:
         return [f"{path.name} must be an object with schema '{CHALLENGE_SCHEMA}'"]
-    if result.get("slices_hash") != plan.slices_hash():
-        return ["the slices changed since their criteria were challenged; run 'challenge' again on the current text"]
+    carried = result.get("slices_hash") != plan.slices_hash()
+    if carried:
+        # A split moves criteria between slices and changes sizes and files. Criteria that were challenged in this wording stay challenged.
+        seen = challenged_extracts(plan).get(str(result.get("slices_hash")))
+        new = [h for h in plan.criteria_hashes() if h not in seen] if isinstance(seen, list) and plan.criteria_hashes() else None
+        if new is None or new:
+            count = "" if new is None else f" ({len(new)} criterion or criteria are new or reworded)"
+            return [f"the slices changed since their criteria were challenged{count}; run 'challenge' again on the current text"]
     errors = []
     if result.get("independence") not in INDEPENDENCE:
         errors.append(f"{path.name}: independence must be one of {', '.join(INDEPENDENCE)}")
@@ -429,7 +472,7 @@ def challenge_errors(plan: Plan) -> list[str]:
         if not isinstance(finding, dict):
             errors.append(f"{where} must be an object")
             continue
-        if finding.get("slice") not in plan.items:
+        if finding.get("slice") not in plan.items and not carried:
             errors.append(f"{where}.slice must name a slice in this plan")
         if finding.get("problem") not in CHALLENGE_PROBLEMS:
             errors.append(f"{where}.problem must be one of {', '.join(CHALLENGE_PROBLEMS)}")
@@ -527,6 +570,7 @@ def cmd_challenge(root: Path, args: argparse.Namespace) -> int:
         raise Blocked("the plan has no slices to challenge")
     extract = path.with_suffix(".slices.md")
     extract.write_text(plan.slices_text(), encoding="utf-8")
+    challenged_path(plan).write_text(json.dumps({"extracts": {**challenged_extracts(plan), plan.slices_hash(): plan.criteria_hashes()}}, indent=2) + "\n", encoding="utf-8")
     print(f"slices: {extract.relative_to(root)}")
     print(f"slices_hash: {plan.slices_hash()}")
     print(f"result: {challenge_path(plan).relative_to(root)}")
@@ -545,6 +589,11 @@ def cmd_check(root: Path, args: argparse.Namespace) -> int:
         print(f"error: {error}", file=sys.stderr)
     if errors:
         return 1
+    for item in plan.of("S"):
+        count = len(plan.criteria(item))
+        if count > CRITERIA_NOTE_ABOVE:
+            print(f"note: {item['id']} has {count} acceptance criteria. Verification can block on each one. Keep the observations of the product a user or "
+                  "caller can make, and move what only describes the tests or the implementation out of 'Acceptance'.", file=sys.stderr)
     untouched = "approved, implementation may change files" if plan.fields.get("status") == "approved" else "no project file changed"
     print(f"ok: {len(plan.of('P'))} decision(s), {len(plan.of('S'))} slice(s); {untouched}")
     return 0

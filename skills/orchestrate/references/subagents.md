@@ -63,10 +63,11 @@ Use a research subagent during implementation for a question that comes up then:
 ```text
 Task statement: <path to .orchestrate/work/<plan>/S<n>-task.md>
 Read first: AGENTS.md, then the ledger entries named in the task statement.
-Scope: implement exactly this slice. Budget: about <size> changed lines, at most 400; if it grows past that, stop and report where it could be split.
+Scope: implement exactly this slice. Budget: about <size> changed lines outside tests, at most 400; if it grows past that, stop and report where it could be split.
 Work in: <worktree or branch>
 Rules:
-- Write the tests that would fail without the change, and see them fail before they pass.
+- Write the tests that would fail without the change, and see them fail before they pass. Each acceptance criterion needs at least one test that exercises it.
+- Keep the tests fast: test logic in process against a fake, and start a real process, device, or server only in the product driver's journeys. Say how long the verify command takes when you report.
 - Run the project's verify command before reporting; it is cheaper to see a failure here than in a repair round. Do not weaken a test, rule, fixture, or exception to make it pass.
 - If the task cannot be done within an accepted decision or the architecture contract, stop and report; do not work around it.
 - Do not commit, push, or open a pull request. Do not edit docs/decisions.md or docs/backlog.md; report instead.
@@ -79,7 +80,8 @@ and friction: what slowed you down or was wrong in your instructions, in AGENTS.
 ### Repair brief
 
 After a failed verification of a delegated slice, brief a fresh subagent with the task statement, the path to `.orchestrate/verify/report.json`, and the instruction to address each blocking finding by fixing the code.
-Say which repair this is: the slice gets two, and the second one should say what the first one tried.
+Say which repair this is: the slice gets two failed verifications before the developer decides, and the second repair should say what the first one tried.
+Tell it to fix each finding and no more: the next verification checks the earlier findings and the files the repair changed, so a wide rewrite brings a wide review.
 A direct slice you repair yourself, from the same report.
 A finding is cleared by changing a test or rule only when the finding itself says the test or rule is wrong.
 The repair brief asks for the same friction answer as the implementation brief.

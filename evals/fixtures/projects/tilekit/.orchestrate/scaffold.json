@@ -1,6 +1,6 @@
 {
   "schema": "orchestrate-scaffold/v1",
-  "skill_version": "0.3.0",
+  "skill_version": "0.4.0",
   "mode": "greenfield",
   "completed_on": "2026-12-11",
   "paths": {
@@ -19,5 +19,5 @@
     "verify": "npm run verify",
     "driver": "npm run --silent drive --"
   },
-  "tool_sha256": "a75f8d02dd7221ed73a8a76b5ee2537f8131d5da5af86f80b58652e778dc6b05"
+  "tool_sha256": "7025c67995e78409f42ab780b891ca029d5f64d8d451e19a97f060560131f7b3"
 }

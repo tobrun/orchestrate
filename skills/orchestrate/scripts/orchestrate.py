@@ -10,7 +10,8 @@ Usage:
   orchestrate.py status                     where the work stands and the next action
   orchestrate.py slice S1 STATUS [--direct] move a slice: in-progress, verified, published, merged
                                             --direct: you implement a small two-way slice yourself, with no subagent
-  orchestrate.py size [--base REF]          changed lines against the slice budget
+  orchestrate.py size [--base REF]          changed lines against the slice budget; tests are counted apart
+  orchestrate.py allow-repair S1 --reason R the developer allows one more repair after the limit
   orchestrate.py log --kind K --importance I --title T --note N [--where PATH:LINE]
                                             defer a finding without touching tracked files
   orchestrate.py backlog-sync               move deferred findings into docs/backlog.md
@@ -33,7 +34,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 PLANS_DIR = ".claude/plans"
 WORK_DIR = ".orchestrate/work"
@@ -64,6 +65,9 @@ LOCKFILES = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "Car
 ITEM_RE = re.compile(r"^### ([PS])(\d+): (\S.*)$")
 FIELD_RE = re.compile(r"^- ([A-Za-z][A-Za-z ]*): ?(.*)$")
 BACKLOG_RE = re.compile(r"^## B-(\d{4,}): ", re.M)
+# The same pattern the verify tool uses for a test or fixture path. Tests are read differently from product code, and a
+# repair adds tests, so they are counted apart from the budget.
+TEST_PATH_RE = re.compile(r"(^|/)(tests?|__tests__|spec|fixtures)(/|$)|[._-](test|spec)\.[A-Za-z0-9]+$|(^|/)test_[^/]+$")
 TASK_SOURCE_RE = re.compile(r"^\.orchestrate/work/([^/]+)/(S\d+)-task\.md$")
 
 BACKLOG_HEADER = """# Backlog
@@ -382,6 +386,11 @@ def next_action(root: Path, plan: Plan | None, waiting: int) -> str:
                    if not direct_problems(plan, item) else "")
             return f"implement: start {item['id']} ({item['title']}) with 'slice {item['id']} in-progress'{how}"
         if status == "in-progress":
+            rounds = gather_stats(load_history(root), plan.path.stem)["slices"].get(f"{plan.path.stem} {item['id']}", {})
+            if rounds.get("stop"):
+                return (f"decide: {item['id']} failed verification {rounds['failed_rounds']} times in a row. Do not repair it again. Bring the open blocking findings "
+                        f"to the developer, who chooses: change the criterion or the plan through the scope skill, or allow one more repair, "
+                        f"which you record with 'allow-repair {item['id']} --reason \"<their words>\"'")
             return f"implement: finish {item['id']}, run 'backlog-sync', run the verify skill, then 'slice {item['id']} verified'"
         if status == "verified":
             return f"publish: run the publish skill for {item['id']}, then 'slice {item['id']} published'"
@@ -414,7 +423,7 @@ def cmd_status(root: Path, args: argparse.Namespace) -> int:
         for item in plan.of("S"):
             extra = f" {item['fields']['pr']}" if item["fields"].get("pr") else ""
             if item["fields"].get("status") == "in-progress":
-                extra += spent(events, plan.path.stem, item, repairs.get(f"{plan.path.stem} {item['id']}", {}).get("repairs", 0))
+                extra += spent(events, plan.path.stem, item, repairs.get(f"{plan.path.stem} {item['id']}", {}))
             print(f"  {item['id']} [{item['fields'].get('status', '?')}] {item['title']}{extra}")
     else:
         print("plan: none")
@@ -423,7 +432,7 @@ def cmd_status(root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
-def spent(events: list[dict], plan: str, item: dict, repairs: int) -> str:
+def spent(events: list[dict], plan: str, item: dict, rounds: dict) -> str:
     """What an open slice has used so far, so the work can be paced: who implements it, the time since it started, and its repairs."""
     started = next((e.get("at") for e in reversed(events) if e.get("event") == "slice" and e.get("plan") == plan
                     and e.get("slice") == item["id"] and e.get("status") == "in-progress"), None)
@@ -433,7 +442,8 @@ def spent(events: list[dict], plan: str, item: dict, repairs: int) -> str:
         parts.append(f"{int((datetime.datetime.now().astimezone() - began).total_seconds() // 60)} min since it started")
     except ValueError:
         pass
-    parts.append(f"{repairs} of {REPAIR_LIMIT} repairs used" + ("; stop and bring the finding to the developer" if repairs >= REPAIR_LIMIT else ""))
+    failed = rounds.get("failed_rounds", 0)
+    parts.append(f"{failed} failed verification(s) in a row, limit {REPAIR_LIMIT}" + ("; stop and bring the findings to the developer" if rounds.get("stop") else ""))
     return f" ({'; '.join(parts)})"
 
 
@@ -500,8 +510,9 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
             task += [f"### {decision['id']}: {decision['title']}", "", *plan.lines[decision["last_field"] + 1: next_item_line(plan, decision)], ""]
         siblings = [other for other in plan.of("S") if other["id"] != args.slice and other["fields"].get("status") in OPEN_STATUSES]
         if siblings:
-            task += ["## Sibling slices open at the same time", "",
-                     "These are not merged yet. A choice here that contradicts one of them is a finding, even when the two merge cleanly.", ""]
+            task += ["## Sibling slices not merged yet", "",
+                     "Each is in progress, or verified or published and not marked merged. A choice here that contradicts one of them is a finding, "
+                     "even when the two merge cleanly. A slice that is already part of the base of this change needs no separate check.", ""]
             task += [f"- {other['id']} [{other['fields']['status']}] {other['title']}: {', '.join(slice_files(plan, other)) or 'files not listed'}" for other in siblings]
         path = state_dir(root) / plan.path.stem / f"{args.slice}-task.md"
         path.parent.mkdir(exist_ok=True)
@@ -542,14 +553,32 @@ def cmd_size(root: Path, args: argparse.Namespace) -> int:
         except (UnicodeDecodeError, OSError):
             pass
     counted = {rel: n for rel, n in counts.items() if not any(fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(Path(rel).name, p) for p in skip)}
-    total = sum(counted.values())
+    tests = sum(n for rel, n in counted.items() if TEST_PATH_RE.search(rel))
+    total = sum(counted.values()) - tests
     for rel, n in sorted(counted.items(), key=lambda kv: -kv[1])[:10]:
-        print(f"  {n:5d}  {rel}")
-    print(f"{total} changed line(s) against {args.base}; budget {args.budget} (lock files, ignored paths and {BACKLOG} not counted)")
-    record(root, "size", plan=plan_slug(root, args), lines=total, budget=args.budget, over=total > args.budget)
+        print(f"  {n:5d}  {rel}{'  (test, not counted)' if TEST_PATH_RE.search(rel) else ''}")
+    print(f"{total} changed line(s) against {args.base}; budget {args.budget} "
+          f"({tests} line(s) of tests and fixtures, lock files, ignored paths and {BACKLOG} not counted)")
+    record(root, "size", plan=plan_slug(root, args), lines=total, test_lines=tests, budget=args.budget, over=total > args.budget)
     if total > args.budget:
         print("over budget: split the slice at a seam that can be reviewed and verified on its own", file=sys.stderr)
         return 1
+    return 0
+
+
+def cmd_allow_repair(root: Path, args: argparse.Namespace) -> int:
+    """Record that the developer allows one more repair of a slice that reached the limit. It holds for one round."""
+    plan = load_plan(root, args)
+    item = plan.items.get(args.slice)
+    if item is None or item["kind"] != "S" or item["fields"].get("status") != "in-progress":
+        raise Blocked(f"{args.slice} is not a slice in progress in this plan")
+    if not args.reason.strip():
+        raise Blocked("--reason must give the developer's decision in their words")
+    rounds = gather_stats(load_history(root), plan.path.stem)["slices"].get(f"{plan.path.stem} {args.slice}", {})
+    if not rounds.get("stop"):
+        raise Blocked(f"{args.slice} has {rounds.get('failed_rounds', 0)} failed verification(s) in a row; the limit of {REPAIR_LIMIT} is not reached, so no allowance is needed")
+    record(root, "repair-allowed", plan=plan.path.stem, slice=args.slice, after=rounds["failed_rounds"], reason=args.reason.strip())
+    print(f"{args.slice}: one more repair allowed after {rounds['failed_rounds']} failed verifications; the next failure stops the slice again")
     return 0
 
 
@@ -610,12 +639,19 @@ def gather_stats(events: list[dict], plan: str | None) -> dict:
             by_basis[str(finding.get("basis"))] = by_basis.get(str(finding.get("basis")), 0) + 1
     implementers = {f"{e.get('plan')} {e.get('slice')}": e.get("implementer") for e in events
                     if e.get("event") == "slice" and e.get("status") == "in-progress" and e.get("implementer") in IMPLEMENTERS}
+    allowed = {(f"{e.get('plan')} {e.get('slice')}", e.get("after")) for e in events if e.get("event") == "repair-allowed"}
     per_slice = {}
     for key, group in slices.items():
         verdicts = [g.get("verdict") for g in group]
         before_pass = verdicts[:verdicts.index("pass")] if "pass" in verdicts else verdicts
+        # Failures in a row since the last pass, for any reason. An incomplete run is neither.
+        decided = [v for v in verdicts if v in ("pass", "fail")]
+        failed_rounds = next((i for i, v in enumerate(reversed(decided)) if v == "pass"), len(decided))
+        seconds = [g.get("seconds") for report in group for g in report.get("gates") or [] if g.get("name") == "verify" and isinstance(g.get("seconds"), (int, float))]
         per_slice[key] = {"verifications": len(group), "first_verdict": verdicts[0], "passed": "pass" in verdicts,
-                          "repairs": sum(v == "fail" for v in before_pass), "implementer": implementers.get(key)}
+                          "repairs": sum(v == "fail" for v in before_pass), "implementer": implementers.get(key),
+                          "failed_rounds": failed_rounds, "stop": failed_rounds >= REPAIR_LIMIT and (key, failed_rounds) not in allowed,
+                          "verify_seconds": max(seconds) if seconds else None}
     by_implementer = {name: {"slices": sum(1 for s in per_slice.values() if s["implementer"] == name),
                              "first_pass": sum(1 for s in per_slice.values() if s["implementer"] == name and s["first_verdict"] == "pass"),
                              "repairs": sum(s["repairs"] for s in per_slice.values() if s["implementer"] == name)} for name in IMPLEMENTERS}
@@ -640,6 +676,8 @@ def gather_stats(events: list[dict], plan: str | None) -> dict:
         "repairs": sum(s["repairs"] for s in per_slice.values()),
         "by_implementer": by_implementer,
         "stuck": sorted(k for k, s in per_slice.items() if s["repairs"] >= 2 and not s["passed"]),
+        "repairs_allowed": len([1 for key, _ in allowed if plan is None or key.startswith(f"{plan} ")]),
+        "slowest_verify_command": max(((s["verify_seconds"], k) for k, s in per_slice.items() if s["verify_seconds"] is not None), default=None),
         "blocking_by_basis": dict(sorted(by_basis.items(), key=lambda kv: -kv[1])),
         "advisory": sum(len(r.get("advisory") or []) for r in reports),
         "incomplete": sum(r.get("verdict") == "incomplete" for r in reports),
@@ -688,7 +726,10 @@ def cmd_stats(root: Path, args: argparse.Namespace) -> int:
     print(f"first-pass verify: {stats['first_pass']} of {verified}")
     print(f"repairs: {stats['repairs']} in total" + (f"; stuck after two repairs: {', '.join(stats['stuck'])}" if stats["stuck"] else ""))
     for key, entry in stats["slices"].items():
-        print(f"  {key}: {entry['verifications']} verification(s), {entry['repairs']} repair(s), {'passed' if entry['passed'] else 'not passed'}")
+        slow = f", verify command up to {entry['verify_seconds']} s" if entry["verify_seconds"] is not None else ""
+        print(f"  {key}: {entry['verifications']} verification(s), {entry['repairs']} repair(s), {'passed' if entry['passed'] else 'not passed'}{slow}")
+    if stats["repairs_allowed"]:
+        print(f"repairs the developer allowed past the limit: {stats['repairs_allowed']}")
     for name, label in (("orchestrator", "implemented by the orchestrator"), ("subagent", "implemented by a subagent")):
         entry = stats["by_implementer"][name]
         if entry["slices"]:
@@ -730,6 +771,10 @@ def main() -> int:
     size.add_argument("--base", default="HEAD", help="commit to measure from (default: HEAD)")
     size.add_argument("--budget", type=int, default=SLICE_BUDGET)
     size.set_defaults(run=cmd_size)
+    allow = sub.add_parser("allow-repair", parents=[common], help=f"the developer allows one more repair after {REPAIR_LIMIT} failed verifications in a row")
+    allow.add_argument("slice", help="for example S1")
+    allow.add_argument("--reason", required=True, help="the developer's decision, in their words")
+    allow.set_defaults(run=cmd_allow_repair)
     log = sub.add_parser("log", parents=[common], help="defer a finding without touching tracked files")
     log.add_argument("--kind", required=True, choices=KINDS)
     log.add_argument("--importance", required=True, choices=IMPORTANCE)

@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, a project set up by the scaffold skill, and the scope, verify, and publish skills from the same package. Works best in a harness that can run subagents in the background."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Orchestrate
@@ -90,9 +90,9 @@ For each slice, in dependency order:
 2. `TOOL slice S1 in-progress`, with `--direct` when you implement it yourself. This writes the slice's task statement from the approved plan, before any code exists. It refuses a slice whose files overlap another slice in progress, a one-way slice that cites no decision the developer made, and `--direct` for a slice that is too large or too risky for it.
 3. Build it from the task statement. Direct: write the tests that fail without the change, make the change, and run the project's verify command. Delegated: brief an implementation subagent and start it in the background, in an isolated worktree when the harness offers one. A subagent you wait on in the foreground leaves you unable to speak to the developer, which defeats your second job; the same holds when the verify skill starts its reviewers.
 4. While a subagent works, do the second job: read references/engagement.md and, in the same turn that started the subagent, bring the developer one item worth inspecting, with the code and a question or a named thing to check.
-5. When the slice is built, check the size with `TOOL size`. Over budget means split, not justify. Log what a subagent said slowed it down with `TOOL log --kind friction`.
+5. When the slice is built, check the size with `TOOL size`. Tests are not counted. Over budget means split, not justify. Log what a subagent said slowed it down with `TOOL log --kind friction`.
 6. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice.
-7. Invoke the verify skill with the slice's task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and verify the new candidate. `TOOL status` shows the repairs used; when the same finding survives two, stop and bring it to the developer. On `incomplete`, close the gap.
+7. Invoke the verify skill with the slice's task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and invoke the verify skill again; it checks the repair and does not search the whole slice again. `TOOL status` counts the failed verifications. After two in a row, for any reason, its next action is `decide`: stop, and bring the open findings to the developer; references/slicing.md gives their choices. Do not add reviewers that the verify skill did not require. On `incomplete`, close the gap.
 8. `TOOL slice S1 verified`, then invoke the publish skill, then `TOOL slice S1 published`. Both commands refuse without a matching result from the skill.
 
 `TOOL status` also shows, for each slice in progress, who implements it and the minutes since it started.
@@ -155,8 +155,8 @@ Report, briefly:
 
 - references/subagents.md: when to delegate and when to do the work yourself, the briefs, and how to use the results.
 - references/engagement.md: what to surface to the developer while agents run, and how.
-- references/slicing.md: small pull requests, stacking, the repair loop, and waking up on external events.
+- references/slicing.md: small pull requests, stacking, the repair loop and its limit, and waking up on external events.
 - references/backlog.md: important versus urgent, the backlog format, recording decisions, and turning repeated corrections into checks.
 - references/enforcement.md: the optional Claude Code hooks that keep the orchestrator out of a slice it handed to a subagent.
-- scripts/orchestrate.py: plan readiness, slice transitions, who implements a slice, size, deferred findings, and statistics from the run history.
+- scripts/orchestrate.py: plan readiness, slice transitions, who implements a slice, size, the repair limit, deferred findings, and statistics from the run history.
 - scripts/guard.py: the hook handler that references/enforcement.md installs.
