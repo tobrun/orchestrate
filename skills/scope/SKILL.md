@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git. Uses the decision ledger when the project was set up by the scaffold skill. Works best in a harness that can run subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # Scope

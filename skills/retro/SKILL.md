@@ -10,7 +10,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, and a project set up by the scaffold skill with work already run through the orchestrate, verify, or publish skills. Reading review comments needs an authenticated GitHub CLI (gh). Proposals are planned through the scope skill from the same package."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # Retro

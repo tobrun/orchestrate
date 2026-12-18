@@ -246,6 +246,28 @@ class DirectSliceTest(OrchestrateCase):
             handle.write(json.dumps({**fail, "verdict": "pass"}) + "\n" + json.dumps(fail) + "\n")
         self.assertIn("1 failed verification(s) in a row", self.good("status"))
 
+    def test_missing_tests_alone_get_one_more_repair(self) -> None:
+        self.write_plan(plan())
+        self.good("slice", "S1", "in-progress")
+        history = self.project / ".orchestrate" / "history" / "events.jsonl"
+        gap = {"schema": "orchestrate-history/v1", "event": "verify-report", "verdict": "fail", "task_source": f".orchestrate/work/{self.slug}/S1-task.md",
+               "blocking": [{"reviewer": "tests", "basis": "coverage"}], "gates": [{"name": "verify", "status": "passed"}]}
+
+        def status_after(*reports: dict) -> str:
+            before = history.read_text()
+            history.write_text(before + "".join(json.dumps(r) + "\n" for r in reports))
+            out = self.good("status")
+            history.write_text(before)
+            return out
+
+        self.assertIn("limit 3", status_after(gap, gap))
+        self.assertIn("next: implement: finish S1", status_after(gap, gap))
+        self.assertIn("next: decide", status_after(gap, gap, gap))
+        unmet = {**gap, "blocking": gap["blocking"] + [{"reviewer": "spec", "basis": "criterion"}]}
+        self.assertIn("next: decide", status_after(gap, unmet))
+        red = {**gap, "gates": [{"name": "verify", "status": "failed"}]}
+        self.assertIn("next: decide", status_after(gap, red))
+
 
 class ParallelAndReversibilityTest(OrchestrateCase):
     def test_independent_slices_on_the_same_files_cannot_run_together(self) -> None:
@@ -346,7 +368,7 @@ class HistoryAndStatsTest(OrchestrateCase):
         stats = orchestrate.gather_stats(events, "toolbar-constant")
         self.assertEqual((stats["verifications"], stats["slices_verified"], stats["first_pass"], stats["repairs"], stats["incomplete"]), (6, 3, 1, 3, 1))
         self.assertEqual(stats["slices"]["toolbar-constant S1"], {"verifications": 3, "first_verdict": "fail", "passed": True, "repairs": 1, "implementer": "subagent",
-                                                                 "failed_rounds": 0, "stop": False, "verify_seconds": None})
+                                                                 "failed_rounds": 0, "limit": 2, "stop": False, "verify_seconds": None})
         self.assertEqual(stats["by_implementer"], {"orchestrator": {"slices": 1, "first_pass": 1, "repairs": 0},
                                                    "subagent": {"slices": 1, "first_pass": 0, "repairs": 1}})
         self.assertEqual(stats["stuck"], ["toolbar-constant S3"])

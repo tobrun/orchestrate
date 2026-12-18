@@ -34,7 +34,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 PLANS_DIR = ".claude/plans"
 WORK_DIR = ".orchestrate/work"
@@ -54,6 +54,8 @@ SLICE_BUDGET = 400
 # The verify skill uses the same number for the change that one combined reviewer can judge.
 DIRECT_LIMIT = 80
 REPAIR_LIMIT = 2
+# One repair past the limit needs no developer when the last failure shows only missing tests.
+TEST_GAP_EXTRA = 1
 IMPLEMENTERS = ("orchestrator", "subagent")
 SLICE_STATUSES = ("planned", "in-progress", "verified", "published", "merged")
 KINDS = ("design-flaw", "optimization", "tech-debt", "test-gap", "question", "follow-up", "learning", "friction", "correction")
@@ -443,7 +445,7 @@ def spent(events: list[dict], plan: str, item: dict, rounds: dict) -> str:
     except ValueError:
         pass
     failed = rounds.get("failed_rounds", 0)
-    parts.append(f"{failed} failed verification(s) in a row, limit {REPAIR_LIMIT}" + ("; stop and bring the findings to the developer" if rounds.get("stop") else ""))
+    parts.append(f"{failed} failed verification(s) in a row, limit {rounds.get('limit', REPAIR_LIMIT)}" + ("; stop and bring the findings to the developer" if rounds.get("stop") else ""))
     return f" ({'; '.join(parts)})"
 
 
@@ -576,7 +578,7 @@ def cmd_allow_repair(root: Path, args: argparse.Namespace) -> int:
         raise Blocked("--reason must give the developer's decision in their words")
     rounds = gather_stats(load_history(root), plan.path.stem)["slices"].get(f"{plan.path.stem} {args.slice}", {})
     if not rounds.get("stop"):
-        raise Blocked(f"{args.slice} has {rounds.get('failed_rounds', 0)} failed verification(s) in a row; the limit of {REPAIR_LIMIT} is not reached, so no allowance is needed")
+        raise Blocked(f"{args.slice} has {rounds.get('failed_rounds', 0)} failed verification(s) in a row; the limit of {rounds.get('limit', REPAIR_LIMIT)} is not reached, so no allowance is needed")
     record(root, "repair-allowed", plan=plan.path.stem, slice=args.slice, after=rounds["failed_rounds"], reason=args.reason.strip())
     print(f"{args.slice}: one more repair allowed after {rounds['failed_rounds']} failed verifications; the next failure stops the slice again")
     return 0
@@ -621,6 +623,13 @@ def cmd_backlog_sync(root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def only_test_gaps(report: dict) -> bool:
+    """Whether a failed verification found nothing but criteria that no test exercises."""
+    blocking = report.get("blocking") or []
+    return (bool(blocking) and all(f.get("basis") == "coverage" for f in blocking)
+            and not any(g.get("status") == "failed" for g in report.get("gates") or []))
+
+
 def gather_stats(events: list[dict], plan: str | None) -> dict:
     """Fold the history into the numbers that say whether the harness is working. With a plan, only that plan's work."""
     slices: dict[str, list[dict]] = {}
@@ -647,10 +656,12 @@ def gather_stats(events: list[dict], plan: str | None) -> dict:
         # Failures in a row since the last pass, for any reason. An incomplete run is neither.
         decided = [v for v in verdicts if v in ("pass", "fail")]
         failed_rounds = next((i for i, v in enumerate(reversed(decided)) if v == "pass"), len(decided))
+        last_fail = next((g for g in reversed(group) if g.get("verdict") == "fail"), {})
+        limit = REPAIR_LIMIT + (TEST_GAP_EXTRA if failed_rounds == REPAIR_LIMIT and only_test_gaps(last_fail) else 0)
         seconds = [g.get("seconds") for report in group for g in report.get("gates") or [] if g.get("name") == "verify" and isinstance(g.get("seconds"), (int, float))]
         per_slice[key] = {"verifications": len(group), "first_verdict": verdicts[0], "passed": "pass" in verdicts,
                           "repairs": sum(v == "fail" for v in before_pass), "implementer": implementers.get(key),
-                          "failed_rounds": failed_rounds, "stop": failed_rounds >= REPAIR_LIMIT and (key, failed_rounds) not in allowed,
+                          "failed_rounds": failed_rounds, "limit": limit, "stop": failed_rounds >= limit and (key, failed_rounds) not in allowed,
                           "verify_seconds": max(seconds) if seconds else None}
     by_implementer = {name: {"slices": sum(1 for s in per_slice.values() if s["implementer"] == name),
                              "first_pass": sum(1 for s in per_slice.values() if s["implementer"] == name and s["first_verdict"] == "pass"),

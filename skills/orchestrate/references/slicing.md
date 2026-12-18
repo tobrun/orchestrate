@@ -67,6 +67,8 @@ A repair goes to whoever implements the slice: a repair subagent for a delegated
 The verify skill knows that the new run follows a failed one for the same task. It opens a repair round: the gates run in full, and the reviewers confirm the earlier findings and review what the repair changed. They do not search the whole slice again, so a repair cannot bring a new test gap from old code.
 
 The limit is two failed verifications in a row, for any reason, not two of the same finding.
+One case gets one more repair without the developer: every blocking finding of the second failure has the basis `coverage`, and no gate failed.
+Say that you use it. A third failure stops the slice.
 `orchestrate.py status` counts them from the run history. At the limit its next action is `decide`, and you stop repairing.
 Bring the developer the open blocking findings, what each repair tried, and the choice:
 

@@ -37,7 +37,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 RUN_DIR = ".orchestrate/verify"
 HISTORY_DIR = ".orchestrate/history"

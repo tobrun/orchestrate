@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, a project set up by the scaffold skill, and the scope, verify, and publish skills from the same package. Works best in a harness that can run subagents in the background."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.4.0"
+  version: "0.4.1"
 ---
 
 # Orchestrate
@@ -46,6 +46,16 @@ Use the active voice and simple verb tenses.
 Use one word for one thing, and use the same word each time.
 Do not use idioms, and do not put more than three nouns in a row.
 Keep technical names, commands, code, and quoted output exactly as they are.
+
+## Asking without stopping
+
+A question dialog stops the whole session until the developer answers, and they can be away for hours.
+
+- While any work can proceed without the answer, do not open a dialog. State the question in your message, say what waits on it, and continue that work.
+- Open a dialog only when nothing can proceed. Put every open question in it.
+- For a reversible choice inside the approved plan, take your default, say so, and continue.
+- Some actions always need an explicit answer: a change to the plan or a decision, a repair past the limit, a change to a check, a push or pull request the developer has not allowed, and a change outside the project. Waiting does not allow them.
+- When you present the plan for approval, ask in the same turn for what the run will need later: push and pull requests, CI and where it runs, access to other machines, and known exceptions to project rules. An answer covers only what it names.
 
 ## Procedure
 
@@ -92,7 +102,7 @@ For each slice, in dependency order:
 4. While a subagent works, do the second job: read references/engagement.md and, in the same turn that started the subagent, bring the developer one item worth inspecting, with the code and a question or a named thing to check.
 5. When the slice is built, check the size with `TOOL size`. Tests are not counted. Over budget means split, not justify. Log what a subagent said slowed it down with `TOOL log --kind friction`.
 6. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice.
-7. Invoke the verify skill with the slice's task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and invoke the verify skill again; it checks the repair and does not search the whole slice again. `TOOL status` counts the failed verifications. After two in a row, for any reason, its next action is `decide`: stop, and bring the open findings to the developer; references/slicing.md gives their choices. Do not add reviewers that the verify skill did not require. On `incomplete`, close the gap.
+7. Invoke the verify skill with the slice's task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and invoke the verify skill again; it checks the repair and does not search the whole slice again. `TOOL status` counts the failed verifications. After two in a row its next action is `decide`: stop, and bring the open findings to the developer; references/slicing.md gives their choices and the one case that gets a third repair. Do not add reviewers that the verify skill did not require. On `incomplete`, close the gap.
 8. `TOOL slice S1 verified`, then invoke the publish skill, then `TOOL slice S1 published`. Both commands refuse without a matching result from the skill.
 
 `TOOL status` also shows, for each slice in progress, who implements it and the minutes since it started.

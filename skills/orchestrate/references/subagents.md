@@ -80,7 +80,7 @@ and friction: what slowed you down or was wrong in your instructions, in AGENTS.
 ### Repair brief
 
 After a failed verification of a delegated slice, brief a fresh subagent with the task statement, the path to `.orchestrate/verify/report.json`, and the instruction to address each blocking finding by fixing the code.
-Say which repair this is: the slice gets two failed verifications before the developer decides, and the second repair should say what the first one tried.
+Say which repair this is: the slice gets two failed verifications before the developer decides, or three when the second shows only missing tests, and the second repair should say what the first one tried.
 Tell it to fix each finding and no more: the next verification checks the earlier findings and the files the repair changed, so a wide rewrite brings a wide review.
 A direct slice you repair yourself, from the same report.
 A finding is cleared by changing a test or rule only when the finding itself says the test or rule is wrong.
