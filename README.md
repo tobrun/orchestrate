@@ -59,6 +59,7 @@ A different agent session then grades the result against written checks.
 |---|---|---|---|
 | 0.2.0 | 87 of 87 trials | 46 of 57 trials | `v0.2.0-baseline-3x-2026-12-12` |
 | 0.3.0 | 87 of 87 trials | 55 of 63 trials | `v0.3.0-candidate-3x-2026-12-12` |
+| 0.5.0 | not run again | 18 of 21 cases, one trial each | `v0.5.0-candidate-1x-2026-12-22`, `v0.5.0-verify-1x-2026-12-22` |
 
 The recorded runs show these results:
 
@@ -103,7 +104,7 @@ If you installed this workflow in a different way before, look for duplicate ent
 ### Cross-harness installer
 
 ```bash
-npx skills add tobrun/orchestrate@v0.3.0 \
+npx skills add tobrun/orchestrate@v0.5.0 \
   --skill scaffold --skill orchestrate --skill scope --skill verify --skill publish --skill retro \
   -a claude-code -a codex -a cursor
 ```
@@ -111,8 +112,8 @@ npx skills add tobrun/orchestrate@v0.3.0 \
 ### GitHub CLI
 
 ```bash
-gh skill preview tobrun/orchestrate orchestrate@v0.3.0
-gh skill install tobrun/orchestrate orchestrate@v0.3.0 \
+gh skill preview tobrun/orchestrate orchestrate@v0.5.0
+gh skill install tobrun/orchestrate orchestrate@v0.5.0 \
   --agent claude-code --scope user
 ```
 
