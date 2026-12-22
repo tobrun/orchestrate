@@ -26,8 +26,8 @@ PROGRAMS = {"git", "gh"}
 # The only places a command that the project supplies is run through the shell: (script, function) -> why.
 PROJECT_COMMANDS = {
     ("skills/scaffold/scripts/scaffold.py", "cmd_mark"): "runs the verify, boundary, invariants, and driver commands the developer passed to 'mark'",
-    ("skills/verify/scripts/verify.py", "cmd_gates"): "runs the gate commands the scaffold marker recorded",
-    ("skills/verify/scripts/verify.py", "cmd_journey"): "runs the product driver the scaffold marker recorded, with a journey name the tool checked",
+    ("skills/scaffold/scripts/scaffold.py", "smoke_run"): "runs the smoke journey of the driver the developer passed to 'mark', several at once when asked",
+    ("skills/verify/scripts/verify.py", "run_command"): "runs the gate commands and the product driver the scaffold marker recorded, with a journey name the tool or the contract check accepted",
 }
 # Wrappers that pass their arguments straight to subprocess: every caller is checked instead.
 WRAPPERS = {("skills/publish/scripts/publish.py", "run")}

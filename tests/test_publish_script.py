@@ -453,7 +453,7 @@ class MergeDangerAndBehaviorTest(PublishCase):
         self.change_source()
         task = ("Add a toolbar constant to ui.\n\n- Reversibility: one-way\n\nUndo: Nothing restores the old export name.\n\n"
                 "Behavior:\n\n```mermaid\nstateDiagram-v2\n  [*] --> Hidden\n  Hidden --> Shown: open\n```\n")
-        started = self.verify("start", "--task-text", task)
+        started = self.verify("start", "--no-gates", "--task-text", task)
         self.assertEqual(started.returncode, 0, started.stderr)
         self.assertEqual(self.verify("gates").returncode, 0)
         self.all_reviews()

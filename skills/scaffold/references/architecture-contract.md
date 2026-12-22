@@ -102,6 +102,7 @@ Brownfield: the map describes the directories that already exist; record it as i
 | `modules.<name>.public_entry` | The only file or directory other modules may import. Omit only when the language already enforces visibility. |
 | `modules.<name>.may_depend_on` | Modules this one may import. Cycles are rejected. |
 | `modules.<name>.decisions` | Accepted ledger entries that established the module and its dependencies. |
+| `modules.<name>.journeys` | Optional. The journeys from `docs/features.md` that exercise this module; empty when none does. A verification round runs the journeys of the changed modules. Not policy: changing the list needs no decision. |
 | `modules.<name>.planned` | `true` for a declared module whose directory does not exist yet. A missing directory is otherwise an error, so a typo cannot pass as an empty module. |
 | `rules` | Forbidden edges that deserve a teaching message. Each has an id, the reason, the sanctioned route, and its decision. An edge without a rule is still forbidden. |
 | `exceptions` | Exact, owned, temporary violations. See below. |

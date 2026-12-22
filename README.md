@@ -146,7 +146,7 @@ Know what these instructions and scripts do before you install them.
 
 - Each script in `skills/*/scripts/` uses only the Python standard library. It imports no network module and runs no dynamic code. `tests/test_supply_chain.py` checks this from the syntax tree on each change.
 - The scripts start four types of process: `git`, `gh`, the Python interpreter on a script of this package, and the commands of your project.
-- Project commands run in two places only. `scaffold.py mark` runs the verify, boundary, invariants, and driver commands that you give it. `verify.py gates` runs the commands that the marker recorded.
+- Project commands run in two places only. `scaffold.py mark` runs the verify, boundary, invariants, and driver commands that you give it. `verify.py` runs the commands that the marker recorded. `verify.py start` runs them in a background process, which ends with the gates or with the next `start`.
 - Data leaves the machine only through `gh` and `git push` in the `publish` skill. This data is the branch, the pull request description, and the evidence files that you recorded.
 - `publish` refuses a transcript that looks like it contains a credential. It never merges, and it never force-pushes.
 - The skills write state to `.orchestrate/` and `.claude/plans/` in the project, and git ignores both folders. They also write to `docs/decisions.md`, `docs/backlog.md`, and the files that the scaffold skill sets up.

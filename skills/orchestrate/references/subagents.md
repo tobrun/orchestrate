@@ -67,12 +67,12 @@ Scope: implement exactly this slice. Budget: about <size> changed lines outside 
 Work in: <worktree or branch>
 Rules:
 - Write the tests that would fail without the change, and see them fail before they pass. Each acceptance criterion needs at least one test that exercises it.
-- Keep the tests fast: test logic in process against a fake, and start a real process, device, or server only in the product driver's journeys. Say how long the verify command takes when you report.
-- Run the project's verify command before reporting; it is cheaper to see a failure here than in a repair round. Do not weaken a test, rule, fixture, or exception to make it pass.
+- Keep the tests fast: test logic in process against a fake, and start a real process, device, or server only in the product driver's journeys. Say how long the check command takes when you report.
+- As your last step, after the last edit, run <the check command that `slice` printed>. The verification of the same code reuses what passes there. Do not weaken a test, rule, fixture, or exception to make it pass.
 - If the task cannot be done within an accepted decision or the architecture contract, stop and report; do not work around it.
 - Do not commit, push, or open a pull request. Do not edit docs/decisions.md or docs/backlog.md; report instead.
 - A lint or type suppression, a skipped test, or a comment that explains why a shortcut is acceptable is not a fix. Fix the cause, or stop and report.
-Return: what you changed, by file; the verify command's result; anything in the task you did not do and why;
+Return: what you changed, by file; the check command's result; anything in the task you did not do and why;
 separately, anything you noticed that is outside this slice;
 and friction: what slowed you down or was wrong in your instructions, in AGENTS.md, or in the project's tooling, or "none".
 ```

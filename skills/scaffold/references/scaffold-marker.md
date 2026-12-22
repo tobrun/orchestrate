@@ -26,7 +26,7 @@ It does not rerun the verify command; run the command from the marker when you n
 ```json
 {
   "schema": "orchestrate-scaffold/v1",
-  "skill_version": "0.4.1",
+  "skill_version": "0.5.0",
   "mode": "greenfield",
   "completed_on": "2026-12-11",
   "paths": {
@@ -44,14 +44,19 @@ It does not rerun the verify command; run the command from the marker when you n
     "boundaries_self_test": "make boundaries-self-test",
     "invariants": "make invariants",
     "verify": "make verify",
+    "verify_quick": "make verify-quick",
     "driver": "npm run drive --"
   },
+  "verify_budget_seconds": 300,
+  "driver_parallel": 3,
   "tool_sha256": "5d0c..."
 }
 ```
 
 Read `commands.verify` to learn how to verify a change in this project.
 `commands.invariants` is present only when the contract declares invariants, and `commands.driver` only when the project has a product driver; without one the marker carries `no_driver_reason` instead.
+`commands.verify_quick` is present only when the project has a quick command: every check except the journeys. It never replaces `commands.verify` as the proof that a change is complete.
+`verify_budget_seconds` is the longest the verify command may take, and `driver_parallel` is how many journeys may run at the same time, proved by `mark`.
 Run a journey with `<commands.driver> <journey>`; the built journeys are listed in `docs/features.md`, and `<commands.driver> smoke` only starts the product.
 `tool_sha256` is the hash of `.orchestrate/scaffold.py` as installed.
 A marker written by an older version has none of these keys and stays valid.

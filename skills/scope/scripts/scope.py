@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 PLANS_DIR = ".claude/plans"
 LEDGER = "docs/decisions.md"
@@ -79,10 +79,23 @@ def manifest(root: Path) -> dict[str, str] | None:
     return files
 
 
+def main_worktree(root: Path) -> Path:
+    """The same project directory in the main worktree. A linked worktree is deleted with its slice, so history cannot live there."""
+    result = subprocess.run(["git", "rev-parse", "--git-dir", "--git-common-dir", "--show-prefix"], cwd=root, capture_output=True, text=True, check=False)
+    lines = result.stdout.splitlines()
+    if result.returncode != 0 or len(lines) < 2:
+        return root
+    git_dir, common = ((root / line).resolve() for line in lines[:2])
+    if git_dir == common or common.name != ".git":
+        return root
+    main = common.parent / (lines[2] if len(lines) > 2 else "")
+    return main if main.is_dir() else root
+
+
 def record(root: Path, event: str, **data: object) -> None:
     """Append one event to the project's run history, which git ignores. History never fails a command."""
     try:
-        directory = root / HISTORY_DIR
+        directory = main_worktree(root) / HISTORY_DIR
         directory.mkdir(parents=True, exist_ok=True)
         (directory / ".gitignore").write_text("*\n", encoding="utf-8")
         entry = {"schema": HISTORY_SCHEMA, "at": datetime.datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z"),

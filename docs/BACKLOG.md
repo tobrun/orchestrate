@@ -6,6 +6,7 @@ Entries B-0001 to B-0020 were implemented on 2026-12-11 in version 0.2.0; each e
 B-0021 to B-0023 were found during that work.
 B-0024 to B-0031 were added on 2026-12-12 from `[MARTIN]`, an Anthropic post on harness structure that newer models no longer need, and from a prompt audit run against the current model; they are in version 0.3.0.
 B-0033 to B-0040 were added on 2026-12-15 from the run history of a first real plan, where reviews did not settle; they are in version 0.4.0.
+B-0041 to B-0049 were added on 2026-12-22 from the session record of a longer plan, where the time for each slice kept growing; they are in version 0.5.0.
 
 Each entry states the gap as it exists in this repository, a proposal, and the talks that motivate it.
 Source keys such as `[TAN]` resolve in the Sources table at the end.
@@ -57,6 +58,16 @@ Priority: P1 changes whether the system can be trusted or improved at all, P2 is
 | B-0038 | P2 | A question the tool ruled out cannot block | verify | done |
 | B-0039 | P2 | Tests outside the size budget, and a challenge that survives a split | orchestrate, scope | done |
 | B-0040 | P3 | Repeated reviewer friction: the manifest, build caches, stale siblings | verify, orchestrate | done |
+
+| B-0041 | P1 | A time budget for the verify command | verify, orchestrate, scaffold | done |
+| B-0042 | P1 | Quick rounds, and one full run before a pass | verify, scaffold | done |
+| B-0043 | P1 | The gates start with the run, so reviewers cannot wait for them | verify | done |
+| B-0044 | P1 | A hard size limit that a task statement cannot waive | verify, orchestrate, scope | done |
+| B-0045 | P2 | Do not run a command again on the same code | verify, orchestrate | done |
+| B-0046 | P2 | Reviewers read the decisions for the change, not the whole ledger | verify, scaffold | done |
+| B-0047 | P2 | Run history survives a worktree | all tools | done |
+| B-0048 | P2 | A time limit for each review | verify | done, by instruction |
+| B-0049 | P2 | A rule that blocks twice goes back to scope | orchestrate, scope | done |
 
 ## B-0001: Keep run history instead of discarding it
 
@@ -721,6 +732,41 @@ Open:
 - Whether the driver and other tooling outside the source roots should get a `tests` review. Today the tool rules the question out for them.
 - An execution case for a repair round. The runner cannot apply a second patch to a chained case yet.
 - Measure the change: the next plan should show fewer repairs for each slice and no slice at the limit.
+
+## B-0041 to B-0049: where the time of a long plan went
+
+- Status: done in version 0.5.0; the effect on a real plan is not measured yet
+- Evidence: the session record of one project on version 0.3.0, 14 to 22 December 2026: 76 working hours in 202, 470 subagents, 76 review rounds
+
+What the record showed:
+
+- The median slice went from 0.4 to 3.9 agent-hours. The number of rounds for each slice did not grow; each round did.
+- The verify command went from 7 to 1210 seconds. About 12 of its 15 minutes were journeys that ran one after the other, each with an emulator boot of about 26 seconds.
+- From one slice on, the orchestrator ran the gates alone and started the reviewers after them, although the skill said to do both at once.
+- The implementer and the verification ran the same command on the same code.
+- The ledger went from 14,000 to 65,000 words, and each decisions reviewer read all of it. Only 7,300 of those words were in superseded entries.
+- One slice was planned at 400 lines and ended at 13,702 added lines, about 4,600 of them product and tool code, after five failed rounds. Its task statement said that the size was not a blocking finding.
+- 11 verdicts were only in the histories of linked worktrees.
+
+What changed:
+
+- B-0041: the marker has `verify_budget_seconds`, 300 by default. `report` compares the full run with it. Over budget, `orchestrate.py status` says `speed up`, and a planned slice needs `--over-budget` with a reason.
+- B-0042: `mark --verify-quick` records a command without the journeys, and each module lists its `journeys`. A round runs both for the changed modules, and anything the mapping does not cover runs everything. `report` does not pass before `gates --full` ran. `mark --driver-parallel N` proves that N journeys can run at once.
+- B-0043: `start` runs the gates in a background process. `gates` does not wait for it, and `report` does, after the required reviews are there.
+- B-0044: `start` refuses more than 1200 lines outside tests. `--oversize` takes the developer's words, and the report repeats them.
+- B-0045: a passed command is kept with the hash of the code. `verify.py check`, which `slice in-progress` names for the implementer, fills the same store.
+- B-0046: `start` writes `.orchestrate/verify/decisions.md`. For a change in one module of that project it has 10,000 to 30,000 words instead of 64,500. `scaffold.py archive` moves closed text to `docs/decisions-archive.md`.
+- B-0047: each tool finds the main worktree through git and writes the history there.
+- B-0048: `review_limit_minutes` is 20. A reviewer names what it did not reach under `unchecked`, and the report names a review that took longer. The tool cannot stop a subagent.
+- B-0049: `decide` names a criterion or decision that blocked two rounds in a row. The plan format asks for criteria with a clear boundary, and the challenge looks for ones without.
+
+Not changed, because version 0.4.0 and 0.4.1 already have it: work continues while a question waits, and a test gap blocks only when a criterion has no test at all.
+
+Open:
+
+- Measure it: the next long plan should keep the time for each round level while the project grows.
+- The mapping from modules to journeys is written by hand. A journey that is missing from a module is found only by the full run.
+- The decisions extract chooses by citation, path, and id. Whether a reviewer misses a conflict that only a title hints at needs an execution case.
 
 ## Already aligned, no action
 

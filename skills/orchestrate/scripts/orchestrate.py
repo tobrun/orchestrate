@@ -30,17 +30,21 @@ import fnmatch
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 PLANS_DIR = ".claude/plans"
 WORK_DIR = ".orchestrate/work"
 INBOX = ".orchestrate/work/inbox.json"
 SCAFFOLD_TOOL = ".orchestrate/scaffold.py"
 VERIFY_REPORT = ".orchestrate/verify/report.json"
+# Left by the verify skill at its first run. What passes through it is not run again by the verification of the same code.
+CHECK_COMMAND = ".orchestrate/gates/check.py"
+MARKER = ".orchestrate/scaffold.json"
 PUBLISH_RESULT = ".orchestrate/publish/result.json"
 LEDGER = "docs/decisions.md"
 BACKLOG = "docs/backlog.md"
@@ -50,6 +54,8 @@ HISTORY = ".orchestrate/history/events.jsonl"
 HISTORY_SCHEMA = "orchestrate-history/v1"
 
 SLICE_BUDGET = 400
+# Past this the verify tool starts no verification. It uses the same number and counts the same lines.
+HARD_LIMIT = 1200
 # A slice this small is cheaper to implement in the conversation that already holds the plan than to brief out.
 # The verify skill uses the same number for the change that one combined reviewer can judge.
 DIRECT_LIMIT = 80
@@ -110,10 +116,23 @@ def read_json(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def main_worktree(root: Path) -> Path:
+    """The same project directory in the main worktree. A linked worktree is deleted with its slice, so history cannot live there."""
+    result = subprocess.run(["git", "rev-parse", "--git-dir", "--git-common-dir", "--show-prefix"], cwd=root, capture_output=True, text=True, check=False)
+    lines = result.stdout.splitlines()
+    if result.returncode != 0 or len(lines) < 2:
+        return root
+    git_dir, common = ((root / line).resolve() for line in lines[:2])
+    if git_dir == common or common.name != ".git":
+        return root
+    main = common.parent / (lines[2] if len(lines) > 2 else "")
+    return main if main.is_dir() else root
+
+
 def record(root: Path, event: str, **data: object) -> None:
     """Append one event to the project's run history, which git ignores. History never fails a command."""
     try:
-        directory = root / HISTORY_DIR
+        directory = main_worktree(root) / HISTORY_DIR
         directory.mkdir(parents=True, exist_ok=True)
         (directory / ".gitignore").write_text("*\n", encoding="utf-8")
         entry = {"schema": HISTORY_SCHEMA, "at": datetime.datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -127,7 +146,7 @@ def record(root: Path, event: str, **data: object) -> None:
 def load_history(root: Path) -> list[dict]:
     events = []
     try:
-        lines = (root / HISTORY).read_text(encoding="utf-8").splitlines()
+        lines = (main_worktree(root) / HISTORY).read_text(encoding="utf-8").splitlines()
     except OSError:
         return events
     for line in lines:
@@ -386,11 +405,18 @@ def next_action(root: Path, plan: Plan | None, waiting: int) -> str:
         if status == "planned" and not blocked:
             how = (f"; it is small and two-way, so you may implement it yourself with 'slice {item['id']} in-progress --direct'"
                    if not direct_problems(plan, item) else "")
+            slow = verify_over_budget(load_history(root))
+            if slow:
+                return (f"speed up: the last full verify command took {slow['verify_seconds']} s, above its budget of {slow['budget_seconds']} s. "
+                        f"Make it faster before {item['id']} adds features: add a slice for that through the scope skill, and start it with --over-budget \"makes verify faster\"")
             return f"implement: start {item['id']} ({item['title']}) with 'slice {item['id']} in-progress'{how}"
         if status == "in-progress":
             rounds = gather_stats(load_history(root), plan.path.stem)["slices"].get(f"{plan.path.stem} {item['id']}", {})
             if rounds.get("stop"):
-                return (f"decide: {item['id']} failed verification {rounds['failed_rounds']} times in a row. Do not repair it again. Bring the open blocking findings "
+                again = "; ".join(f"'{rule}'" for rule in rounds.get("repeated_rules") or [])
+                return (f"decide: {item['id']} failed verification {rounds['failed_rounds']} times in a row. Do not repair it again. "
+                        + (f"The same rule blocked it twice: {again}. Take that rule back to the scope skill first; it has no clear boundary. " if again else "")
+                        + f"Bring the open blocking findings "
                         f"to the developer, who chooses: change the criterion or the plan through the scope skill, or allow one more repair, "
                         f"which you record with 'allow-repair {item['id']} --reason \"<their words>\"'")
             return f"implement: finish {item['id']}, run 'backlog-sync', run the verify skill, then 'slice {item['id']} verified'"
@@ -479,6 +505,11 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
         plan.set(args.slice, "Branch", result["branch"])
         plan.set(args.slice, "PR", result["url"])
 
+    reason = (args.over_budget or "").strip() or None
+    slow = verify_over_budget(load_history(root)) if target == "in-progress" and current == "planned" else None
+    if slow and not reason:
+        raise Blocked(f"the last full verify command took {slow['verify_seconds']} s, above its budget of {slow['budget_seconds']} s, and every slice pays that again. "
+                      f"Make it faster first. Start {args.slice} with --over-budget \"<reason>\" when this slice does that, or when the developer decides to wait")
     if target == "in-progress":
         clashes = overlaps(plan, item)
         if clashes:
@@ -502,7 +533,8 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
     plan.save()
     item = plan.items[args.slice]
     record(root, "slice", plan=plan.path.stem, slice=args.slice, title=item["title"], previous=current, status=target,
-           reversibility=item["fields"].get("reversibility"), pr=item["fields"].get("pr"), implementer=item["fields"].get("implementer"))
+           reversibility=item["fields"].get("reversibility"), pr=item["fields"].get("pr"), implementer=item["fields"].get("implementer"),
+           **({"over_budget": reason} if slow else {}))
 
     if target == "in-progress":
         cited = [plan.items[ref] for ref in plan.refs(item, "decisions")]
@@ -520,6 +552,9 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
         path.parent.mkdir(exist_ok=True)
         path.write_text("\n".join(task).rstrip() + "\n", encoding="utf-8")
         print(f"task statement for verification: {path.relative_to(root)}")
+        check = main_worktree(root) / CHECK_COMMAND
+        command = f"python3 {shlex.quote(str(check))}" if check.is_file() else ((read_json(root / MARKER) or {}).get("commands") or {}).get("verify")
+        print(f"check command for whoever implements it, run from their worktree: {command}")
         if args.direct:
             print("you implement this slice yourself; the verify skill's reviewers stay separate subagents, so do not pass them your reasoning")
     print(f"{args.slice}: {current} -> {target}")
@@ -564,6 +599,8 @@ def cmd_size(root: Path, args: argparse.Namespace) -> int:
     record(root, "size", plan=plan_slug(root, args), lines=total, test_lines=tests, budget=args.budget, over=total > args.budget)
     if total > args.budget:
         print("over budget: split the slice at a seam that can be reviewed and verified on its own", file=sys.stderr)
+        if total > HARD_LIMIT:
+            print(f"above the hard limit of {HARD_LIMIT}: the verify skill does not start on this change", file=sys.stderr)
         return 1
     return 0
 
@@ -630,6 +667,22 @@ def only_test_gaps(report: dict) -> bool:
             and not any(g.get("status") == "failed" for g in report.get("gates") or []))
 
 
+def verify_over_budget(events: list[dict]) -> dict | None:
+    """The last full run of the verify command, when it took longer than its budget. A round at the quick level says nothing about it."""
+    timed = [e["timing"] for e in events if e.get("event") == "verify-report" and isinstance(e.get("timing"), dict)
+             and isinstance(e["timing"].get("verify_seconds"), (int, float))]
+    return timed[-1] if timed and timed[-1].get("over_budget") else None
+
+
+def repeated_rules(group: list[dict]) -> list[str]:
+    """The criteria and decisions that blocked both of the last two failed verifications: the rule is unclear, not only the code."""
+    def rules(report: dict) -> set[str]:
+        return {" ".join(str(f.get("criterion") or f.get("decision")).split()) for f in report.get("blocking") or []
+                if f.get("basis") in ("criterion", "decision") and (f.get("criterion") or f.get("decision"))}
+    decided = [g for g in group if g.get("verdict") in ("pass", "fail")][-2:]
+    return sorted(rules(decided[0]) & rules(decided[1])) if len(decided) == 2 and all(g["verdict"] == "fail" for g in decided) else []
+
+
 def gather_stats(events: list[dict], plan: str | None) -> dict:
     """Fold the history into the numbers that say whether the harness is working. With a plan, only that plan's work."""
     slices: dict[str, list[dict]] = {}
@@ -661,7 +714,7 @@ def gather_stats(events: list[dict], plan: str | None) -> dict:
         seconds = [g.get("seconds") for report in group for g in report.get("gates") or [] if g.get("name") == "verify" and isinstance(g.get("seconds"), (int, float))]
         per_slice[key] = {"verifications": len(group), "first_verdict": verdicts[0], "passed": "pass" in verdicts,
                           "repairs": sum(v == "fail" for v in before_pass), "implementer": implementers.get(key),
-                          "failed_rounds": failed_rounds, "limit": limit, "stop": failed_rounds >= limit and (key, failed_rounds) not in allowed,
+                          "failed_rounds": failed_rounds, "limit": limit, "repeated_rules": repeated_rules(group), "stop": failed_rounds >= limit and (key, failed_rounds) not in allowed,
                           "verify_seconds": max(seconds) if seconds else None}
     by_implementer = {name: {"slices": sum(1 for s in per_slice.values() if s["implementer"] == name),
                              "first_pass": sum(1 for s in per_slice.values() if s["implementer"] == name and s["first_verdict"] == "pass"),
@@ -777,6 +830,8 @@ def main() -> int:
     slice_parser.add_argument("status", choices=SLICE_STATUSES[1:])
     slice_parser.add_argument("--direct", action="store_true",
                               help=f"with in-progress: you implement the slice yourself; only a two-way slice of at most {DIRECT_LIMIT} estimated lines, with no other slice in progress")
+    slice_parser.add_argument("--over-budget", metavar="REASON",
+                              help="with in-progress, when the verify command is over its time budget: this slice makes it faster, or the developer's words for waiting")
     slice_parser.set_defaults(run=cmd_slice)
     size = sub.add_parser("size", parents=[common], help="changed lines against the slice budget")
     size.add_argument("--base", default="HEAD", help="commit to measure from (default: HEAD)")

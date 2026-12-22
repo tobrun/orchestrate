@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, a project set up by the scaffold skill, and the scope, verify, and publish skills from the same package. Works best in a harness that can run subagents in the background."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.4.1"
+  version: "0.5.0"
 ---
 
 # Orchestrate
@@ -97,12 +97,12 @@ Read references/subagents.md and references/slicing.md.
 For each slice, in dependency order:
 
 1. Choose who implements the slice. `TOOL status` says when you may do it yourself: the slice is two-way, estimated at 80 changed lines or fewer, and no other slice is in progress. For such a slice a brief, and a subagent that reads the code again, cost more than the change. Hand every other slice to a subagent.
-2. `TOOL slice S1 in-progress`, with `--direct` when you implement it yourself. This writes the slice's task statement from the approved plan, before any code exists. It refuses a slice whose files overlap another slice in progress, a one-way slice that cites no decision the developer made, and `--direct` for a slice that is too large or too risky for it.
-3. Build it from the task statement. Direct: write the tests that fail without the change, make the change, and run the project's verify command. Delegated: brief an implementation subagent and start it in the background, in an isolated worktree when the harness offers one. A subagent you wait on in the foreground leaves you unable to speak to the developer, which defeats your second job; the same holds when the verify skill starts its reviewers.
+2. `TOOL slice S1 in-progress`, with `--direct` when you implement it yourself. This writes the slice's task statement from the approved plan, before any code exists. It refuses a slice whose files overlap another slice in progress, a one-way slice that cites no decision the developer made, and `--direct` for a slice that is too large or too risky for it. It also refuses a new slice while the last full run of the verify command was over its time budget. Make that command faster first, in a slice of its own that you start with `--over-budget "makes verify faster"`. Only the developer may decide to wait; then give their words.
+3. Build it from the task statement. Direct: write the tests that fail without the change, make the change, and run the check command that `slice` printed. Delegated: brief an implementation subagent and start it in the background, in an isolated worktree when the harness offers one. A subagent you wait on in the foreground leaves you unable to speak to the developer, which defeats your second job; the same holds when the verify skill starts its reviewers.
 4. While a subagent works, do the second job: read references/engagement.md and, in the same turn that started the subagent, bring the developer one item worth inspecting, with the code and a question or a named thing to check.
-5. When the slice is built, check the size with `TOOL size`. Tests are not counted. Over budget means split, not justify. Log what a subagent said slowed it down with `TOOL log --kind friction`.
-6. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice.
-7. Invoke the verify skill with the slice's task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and invoke the verify skill again; it checks the repair and does not search the whole slice again. `TOOL status` counts the failed verifications. After two in a row its next action is `decide`: stop, and bring the open findings to the developer; references/slicing.md gives their choices and the one case that gets a third repair. Do not add reviewers that the verify skill did not require. On `incomplete`, close the gap.
+5. When the slice is built, check the size with `TOOL size`. Tests are not counted. Over budget means split, not justify. The verify skill does not start above 1200 lines, and a sentence in the task statement cannot change that. Log what a subagent said slowed it down with `TOOL log --kind friction`.
+6. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice. Change nothing else after the implementer's last check: the verification reuses its result only for the same code.
+7. Invoke the verify skill with the slice's task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and invoke the verify skill again; it checks the repair and does not search the whole slice again. `TOOL status` counts the failed verifications. After two in a row its next action is `decide`: stop, and bring the open findings to the developer; references/slicing.md gives their choices and the one case that gets a third repair. When the same criterion or decision blocked both times, `decide` names it: the rule has no clear boundary, so take it to the scope skill before anyone repairs again. Do not add reviewers that the verify skill did not require. On `incomplete`, close the gap.
 8. `TOOL slice S1 verified`, then invoke the publish skill, then `TOOL slice S1 published`. Both commands refuse without a matching result from the skill.
 
 `TOOL status` also shows, for each slice in progress, who implements it and the minutes since it started.

@@ -76,6 +76,7 @@ If the project tracks work in an issue tracker, the backlog file is still the pl
 The plan marks each decision that belongs in the project's ledger with `Ledger: yes`.
 Before the first slice starts, on its branch, append each one to `docs/decisions.md` in the ledger's format: `python3 .orchestrate/scaffold.py next-id` gives the id, `Decided by` is `human` when the developer chose it and `agent` when they accepted your default, and `Depends on` names the ledger ids it rests on.
 Then replace `yes` in the plan with the id alone, for example `- Ledger: D-0012`.
+When one of them supersedes an older decision, run `python3 .orchestrate/scaffold.py archive` after the cascade, so nobody reads closed text again.
 Run `python3 .orchestrate/scaffold.py check --ledger-only` afterward.
 The entries ship in the first slice's pull request.
 

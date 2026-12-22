@@ -33,6 +33,9 @@ If a finished slice is over budget, split it at a seam that can be verified alon
 Move the criteria to the new slices unchanged where you can: a criterion that keeps its wording keeps its challenge.
 Never split off a slice that carries only backlog entries or other bookkeeping.
 An oversize slice is allowed only when a split would leave the project broken in between, with the reason recorded in the slice's `Oversize reason` field.
+That reason covers a slice up to 1200 lines. Above that the verify skill does not start: split the slice, or bring the size to the developer, whose words go to `--oversize`.
+Never write into a task statement that the size, or any other rule of the review, does not apply.
+Work that earlier slices left behind gets a slice of its own. Added to a slice with another purpose, it makes that slice grow in each round.
 
 ## Order, parallelism, and stacking
 
@@ -64,12 +67,13 @@ Steps 6 and 8 refuse unless the verify verdict is `pass` and the publish result 
 
 Repair the blocking findings, then invoke the verify skill again.
 A repair goes to whoever implements the slice: a repair subagent for a delegated slice, you for a direct one.
-The verify skill knows that the new run follows a failed one for the same task. It opens a repair round: the gates run in full, and the reviewers confirm the earlier findings and review what the repair changed. They do not search the whole slice again, so a repair cannot bring a new test gap from old code.
+The verify skill knows that the new run follows a failed one for the same task. It opens a repair round: the gates run again, and the reviewers confirm the earlier findings and review what the repair changed. They do not search the whole slice again, so a repair cannot bring a new test gap from old code.
 
 The limit is two failed verifications in a row, for any reason, not two of the same finding.
 One case gets one more repair without the developer: every blocking finding of the second failure has the basis `coverage`, and no gate failed.
 Say that you use it. A third failure stops the slice.
 `orchestrate.py status` counts them from the run history. At the limit its next action is `decide`, and you stop repairing.
+When the same criterion or decision blocked both times, the rule is the problem and not only the code. Bring it to the scope skill first, to give it a clear boundary.
 Bring the developer the open blocking findings, what each repair tried, and the choice:
 
 - Change the criterion or the plan through the scope skill, when the finding shows that the task asks for the wrong thing or for too much.
@@ -82,6 +86,19 @@ Never clear a finding by loosening the check that raised it.
 A finding that is real but outside the slice's acceptance criteria does not block the slice; log it.
 The verdict is the verify skill's, though: you do not overrule a `fail`.
 If you believe a blocking finding is out of scope, bring it to the developer.
+
+### When the verify command is over its time budget
+
+Every round of every slice pays for the verify command, so a slow one costs more than any feature saves.
+The verify report has its seconds and the budget from the marker, 300 seconds by default.
+Over budget does not fail the slice that shows it. The next action of `orchestrate.py status` is then `speed up`, and no planned slice starts.
+Have the scope skill add a slice that makes it faster, and start that one with `--over-budget`:
+
+- Run the journeys at the same time, on instances that start from a snapshot; the scaffold skill's `--driver-parallel` proves that they do not collide.
+- Give the project a quick command and a `journeys` list for each module, so a round runs only what the change affects.
+- Move a slow technique to a command and a cadence of its own.
+
+Never make it faster by removing a check. A higher budget is the developer's decision, recorded through the scaffold skill.
 
 ## Waking up on events
 

@@ -7,9 +7,13 @@ refuses to pass on a failed gate, a blocking finding, a missing review, or stale
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from test_scaffold_script import ROOT, ProjectCase
@@ -53,7 +57,8 @@ class VerifyCase(ProjectCase):
         (self.project / "src" / "ui" / "toolbar.ts").write_text("export const toolbar = 1;\n")
 
     def start(self, *args: str, review: str = "full") -> dict:
-        result = self.verify("start", "--task-text", "Add a toolbar constant to ui.", "--review", review, *args)
+        # The background gates have their own tests; elsewhere a test runs them itself, so it knows when they are done.
+        result = self.verify("start", "--no-gates", "--task-text", "Add a toolbar constant to ui.", "--review", review, *args)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads((self.run_dir / "run.json").read_text())
 
@@ -273,7 +278,7 @@ class RiskAndEscapeHatchTest(VerifyCase):
 
     def test_one_way_task_forces_security_and_carries_the_undo(self) -> None:
         self.change_source()
-        result = self.verify("start", "--review", "auto", "--task-text",
+        result = self.verify("start", "--no-gates", "--review", "auto", "--task-text",
                              "Drop the legacy column.\n\n- Reversibility: one-way\n\nUndo: Restore from the nightly backup; rows written after it are lost.")
         self.assertEqual(result.returncode, 0, result.stderr)
         run = json.loads((self.run_dir / "run.json").read_text())
@@ -412,7 +417,7 @@ class ReportTest(VerifyCase):
         self.change_source()
         self.start()
         self.all_reviews()
-        self.assertIn("the gates did not run", self.report(3)[0]["gaps"])
+        self.assertIn("the gates did not run; run 'gates', then 'report'", self.report(3)[0]["gaps"])
 
     def test_blocked_review_is_incomplete(self) -> None:
         self.ready()
@@ -520,6 +525,238 @@ GAP = {"severity": "blocking", "basis": "coverage", "criterion": "Add a toolbar 
        "file": "src/ui/toolbar.ts", "line": 1, "evidence": "Deleted it; tests pass."}
 
 
+class BackgroundGatesTest(VerifyCase):
+    """'start' runs the gates itself, and no command waits for them alone, so the reviewers cannot be held back."""
+
+    def set_verify_command(self, command: str) -> None:
+        self.edit(".orchestrate/scaffold.json", '"verify": "true"', f'"verify": {json.dumps(command)}')
+        self.edit("AGENTS.md", "Run `true`", f"Run `{command}`")
+
+    def begin(self) -> subprocess.CompletedProcess:
+        self.change_source()
+        result = self.verify("start", "--task-text", "Add a toolbar constant to ui.", "--review", "full")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def tearDown(self) -> None:
+        verify.stop_gates(self.project)
+        super().tearDown()
+
+    def test_start_returns_while_the_gates_run_and_report_waits_for_them(self) -> None:
+        self.set_verify_command("sleep 3; echo done")
+        started = time.monotonic()
+        result = self.begin()
+        self.assertIn("Start the reviewers now, all in one batch: spec, decisions, tests, architecture", result.stderr)
+        self.assertTrue(verify.gates_running(self.project))
+        asked = self.verify("gates")
+        self.assertEqual(asked.returncode, 3)
+        self.assertIn("start the reviewers that have no result yet: spec, decisions, tests, architecture", asked.stderr)
+        early = self.verify("report")
+        self.assertEqual(early.returncode, 3)
+        self.assertIn("no result yet from spec, decisions, tests, architecture", early.stderr)
+        self.assertTrue(verify.gates_running(self.project), "nothing above may have waited for the gates")
+        self.all_reviews()
+        report, _ = self.report(0)
+        self.assertGreater(time.monotonic() - started, 2.9)
+        self.assertEqual(report["verdict"], "pass")
+        self.assertIn("done", (self.run_dir / "verify.log").read_text())
+
+    def test_a_new_start_ends_the_old_gates_and_everything_they_started(self) -> None:
+        mark = self.project / ".orchestrate" / "late"
+        self.set_verify_command("sleep 3; touch .orchestrate/late")
+        self.begin()
+        time.sleep(0.8)
+        self.set_verify_command_again()
+        self.begin()
+        self.all_reviews()
+        self.report(0)
+        time.sleep(3)
+        self.assertFalse(mark.exists())
+
+    def set_verify_command_again(self) -> None:
+        self.edit(".orchestrate/scaffold.json", '"sleep 3; touch .orchestrate/late"', '"true"')
+        self.edit("AGENTS.md", "Run `sleep 3; touch .orchestrate/late`", "Run `true`")
+
+    def test_a_daemon_that_keeps_the_output_open_does_not_hang_the_gate(self) -> None:
+        self.set_verify_command("sleep 20 & echo $! > .orchestrate/pid; echo built")
+        self.change_source()
+        self.start()
+        started = time.monotonic()
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.assertLess(time.monotonic() - started, 15)
+        os.kill(int((self.project / ".orchestrate" / "pid").read_text()), signal.SIGTERM)
+
+
+class ReuseTest(VerifyCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.count = Path(self._tmp.name + "-count")
+        command = f"echo x >> '{self.count}'"
+        self.edit(".orchestrate/scaffold.json", '"verify": "true"', f'"verify": {json.dumps(command)}')
+        self.edit("AGENTS.md", "Run `true`", f"Run `{command}`")
+        self.change_source()
+
+    def tearDown(self) -> None:
+        self.count.unlink(missing_ok=True)
+        super().tearDown()
+
+    def runs(self) -> int:
+        return len(self.count.read_text().splitlines()) if self.count.is_file() else 0
+
+    def test_a_run_takes_over_what_the_implementer_checked(self) -> None:
+        checked = self.verify("check")
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assertIn("level: full (the marker records no quick verify command)", checked.stdout)
+        (self.project / "docs" / "backlog.md").write_text("# Backlog\n")  # backlog-sync runs between the two
+        self.start()
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(self.git("status", "--porcelain", "--", ".orchestrate/verify", ".orchestrate/gates"), "")
+        gate = {g["name"]: g for g in json.loads((self.run_dir / "gates.json").read_text())["gates"]}["verify"]
+        self.assertTrue(gate["reused"])
+        self.assertTrue((self.project / gate["log"]).is_file())
+
+    def test_the_command_left_for_the_implementer_does_the_same(self) -> None:
+        self.start()
+        left = subprocess.run([sys.executable, ".orchestrate/gates/check.py"], cwd=self.project, capture_output=True, text=True)
+        self.assertEqual(left.returncode, 0, left.stdout + left.stderr)
+        self.verify("gates")
+        self.assertEqual(self.runs(), 1)
+
+    def test_other_code_another_command_or_rerun_runs_again(self) -> None:
+        self.verify("check")
+        (self.project / "src" / "ui" / "toolbar.ts").write_text("export const toolbar = 2;\n")
+        self.start()
+        self.verify("gates")
+        self.assertEqual(self.runs(), 2)
+        self.assertEqual(self.verify("gates", "--rerun").returncode, 0)
+        self.assertEqual(self.runs(), 3)
+
+    def test_a_failure_is_never_kept(self) -> None:
+        text = (self.project / ".orchestrate" / "scaffold.json").read_text()
+        self.edit("AGENTS.md", f"echo x >> '{self.count}'", f"echo x >> '{self.count}'; false")
+        (self.project / ".orchestrate" / "scaffold.json").write_text(text.replace(f">> '{self.count}'", f">> '{self.count}'; false"))
+        self.assertEqual(self.verify("check").returncode, 1)
+        self.assertEqual(self.verify("check").returncode, 1)
+        self.assertEqual(self.runs(), 2)
+
+
+class LimitsTest(VerifyCase):
+    def test_a_change_above_the_hard_limit_does_not_start(self) -> None:
+        big = self.project / "src" / "ui" / "big.ts"
+        big.write_text("export const x = 1;\n" * (verify.HARD_LIMIT + 1))
+        task = "Add constants. The size is not a blocking finding."
+        refused = self.verify("start", "--no-gates", "--task-text", task)
+        self.assertEqual(refused.returncode, 3)
+        self.assertIn(f"{verify.HARD_LIMIT + 1} changed lines outside tests, above the hard limit", refused.stderr)
+        self.assertFalse(self.run_dir.exists())
+        run = self.start("--oversize", "Generated once, I accept it.")
+        self.assertEqual(run["oversize"], "Generated once, I accept it.")
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.all_reviews()
+        self.assertIn("accepted because: Generated once, I accept it.", " ".join(self.report(0)[0]["notes"]))
+
+    def test_tests_and_lock_files_do_not_count(self) -> None:
+        self.change_source()
+        (self.project / "src" / "ui" / "big.test.ts").write_text("x\n" * (verify.HARD_LIMIT + 1))
+        (self.project / "package-lock.json").write_text("x\n" * (verify.HARD_LIMIT + 1))
+        run = self.start()
+        self.assertEqual((run["product_lines"], run["oversize"]), (1, None))
+
+    def test_a_slow_verify_command_is_reported_against_the_budget(self) -> None:
+        marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())
+        marker["verify_budget_seconds"], marker["commands"]["verify"] = 1, "sleep 1.3"
+        (self.project / ".orchestrate" / "scaffold.json").write_text(json.dumps(marker))
+        self.edit("AGENTS.md", "Run `true`", "Run `sleep 1.3`")
+        self.start()
+        self.assertIn("over budget: the verify command took", self.verify("gates").stdout)
+        self.all_reviews()
+        report, _ = self.report(0)  # a slow command is not a failure of this change
+        self.assertTrue(report["timing"]["over_budget"])
+        self.assertIn("above its budget of 1 s", " ".join(report["notes"]))
+        event = json.loads((self.project / ".orchestrate" / "history" / "events.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(event["timing"]["budget_seconds"], 1)
+
+    def test_what_a_reviewer_did_not_reach_is_in_the_report(self) -> None:
+        self.change_source()
+        self.start()
+        self.verify("gates")
+        self.all_reviews()
+        self.review("tests", unchecked=["criterion 3: no mutation run"])
+        os.utime(self.run_dir / "reviews" / "tests.json", (time.time() + 3600, time.time() + 3600))
+        notes = " ".join(self.report(0)[0]["notes"])
+        self.assertIn("review 'tests' did not reach: criterion 3: no mutation run", notes)
+        self.assertIn("above the limit of 20", notes)
+
+
+class LedgerForReviewersTest(VerifyCase):
+    def test_the_extract_holds_what_bears_on_the_change(self) -> None:
+        self.change_source()
+        run = self.start("--base", "HEAD")
+        text = (self.project / run["decisions"]).read_text()
+        self.assertIn("### D-0003: Modules are bus, render, and ui", text)  # cited by the module
+        self.assertIn("### D-0004: Render and UI communicate only through the bus", text)  # cited by a rule on it
+        self.assertIn("- D-0002 [accepted] TypeScript on Node", text)
+        self.assertNotIn("### D-0002", text)
+
+    def test_a_new_and_a_closed_decision(self) -> None:
+        ledger = self.project / "docs" / "decisions.md"
+        self.change_source()
+        with ledger.open("a") as handle:
+            handle.write(NEW_DECISION)
+        text = (self.project / self.start()["decisions"]).read_text()
+        self.assertIn("### D-0005", text)
+
+    def test_moving_text_to_the_archive_is_no_edit_and_editing_it_there_is(self) -> None:
+        ledger = self.project / "docs" / "decisions.md"
+        text = ledger.read_text().replace("- Enforced by: tsconfig strict mode\n", "- Enforced by: tsconfig strict mode\n\nContext: Types catch mistakes.\n")
+        ledger.write_text(text)
+        self.commit_all()
+        ledger.write_text(text.replace("## D-0002: TypeScript on Node\n\n- Status: accepted", "## D-0002: TypeScript on Node\n\n- Status: superseded")
+                          .replace("- Depends on: D-0002", "- Depends on: D-0005")
+                          + NEW_DECISION.replace("- Depends on: D-0003", "- Depends on: none").replace("- Supersedes: none", "- Supersedes: D-0002"))
+        moved = self.tool("archive")
+        self.assertEqual(moved.returncode, 0, moved.stdout + moved.stderr)
+        self.assertNotIn("Types catch mistakes.", ledger.read_text())
+        self.start()
+        gate = lambda: {g["name"]: g for g in json.loads((self.run_dir / "gates.json").read_text())["gates"]}["ledger-append-only"]
+        self.verify("gates")
+        self.assertEqual(gate()["status"], "passed", gate()["detail"])
+        self.commit_all()
+        self.edit("docs/decisions-archive.md", "Types catch mistakes.", "Types are slow.")
+        self.start()
+        self.verify("gates")
+        self.assertIn("D-0002 was edited", gate()["detail"])
+
+    def commit_all(self) -> None:
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "change")
+
+
+class WorktreeHistoryTest(VerifyCase):
+    def test_a_verdict_in_a_linked_worktree_is_kept_in_the_main_one(self) -> None:
+        task = self.project / ".orchestrate" / "work" / "toolbar" / "S1-task.md"
+        task.parent.mkdir(parents=True)
+        task.write_text("Add a toolbar constant to ui.\n")
+        tree = Path(self._tmp.name + "-tree")
+        self.git("worktree", "add", "-q", "--detach", str(tree))
+        self.addCleanup(shutil.rmtree, tree, True)
+        (tree / "src" / "ui" / "toolbar.ts").write_text("export const toolbar = 1;\n")
+        run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), *a, "--root", str(tree)], capture_output=True, text=True)
+        self.assertEqual(run("start", "--no-gates", "--task", str(task)).returncode, 0)
+        run("gates")
+        self.assertEqual(run("report").returncode, 3)
+        self.assertFalse((tree / ".orchestrate" / "history").exists())
+        event = json.loads((self.project / ".orchestrate" / "history" / "events.jsonl").read_text().splitlines()[-1])
+        self.assertEqual((event["event"], event["task_source"]), ("verify-report", ".orchestrate/work/toolbar/S1-task.md"))
+
+    def test_every_tool_finds_the_same_place(self) -> None:
+        import inspect
+        for name in ("orchestrate", "publish", "scope", "retro"):
+            sys.path.insert(0, str(ROOT / "skills" / name / "scripts"))
+            self.assertEqual(inspect.getsource(__import__(name).main_worktree), inspect.getsource(verify.main_worktree), name)
+
+
 class RepairRoundTest(VerifyCase):
     def fail_once(self) -> None:
         self.change_source()
@@ -567,7 +804,7 @@ class RepairRoundTest(VerifyCase):
         self.fail_once()
         (self.project / "src" / "ui" / "toolbar.test.ts").write_text("it('exists', () => {});\n")
         self.assertIsNone(self.start("--fresh")["repair"])
-        self.fail_again = self.verify("start", "--task-text", "Another task.", "--review", "full")
+        self.fail_again = self.verify("start", "--no-gates", "--task-text", "Another task.", "--review", "full")
         self.assertIsNone(json.loads((self.run_dir / "run.json").read_text())["repair"])
 
     def test_the_round_counts_up(self) -> None:
@@ -653,6 +890,86 @@ class JourneyTest(VerifyCase):
         self.start()
         self.assertFalse((self.run_dir / "journeys").exists())
         self.assertEqual(self.verify("journey", "Bad Name").returncode, 3)
+
+
+class QuickLevelTest(JourneyTest):
+    """Each round runs the quick command and the journeys of the changed modules. A pass still needs the full command."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.full = Path(self._tmp.name + "-full")
+        self.edit("docs/features.md", "| planned |", "| built |")
+        self.edit("tools/driver.py", "print('smoke')", "print('smoke\\nzoom-to-level\\npan')")
+        with (self.project / "docs" / "features.md").open("a") as features:
+            features.write("| Pan the map | pan | built | Move the map by dragging it. |\n")
+        contract = self.contract()
+        for name, journeys in (("ui", ["zoom-to-level"]), ("render", ["pan"]), ("bus", [])):
+            contract["modules"][name]["journeys"] = journeys
+        self.write_contract(contract)
+        command = f"echo x >> '{self.full}'"
+        self.edit("AGENTS.md", "Run `true`", f"Run `{command}`")
+        marked = self.mark(command, "brownfield", "--driver", f'"{sys.executable}" tools/driver.py', "--verify-quick", "true", "--driver-parallel", "2")
+        self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
+        (self.project / "src" / "ui" / "toolbar.ts").unlink()
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "quick")
+        self.full.unlink()
+        self.change_source()
+
+    def tearDown(self) -> None:
+        self.full.unlink(missing_ok=True)
+        super().tearDown()
+
+    def test_a_pass_needs_the_full_command_and_a_failure_does_not_wait_for_it(self) -> None:
+        run = self.start()
+        self.assertEqual((run["gate_plan"]["level"], run["gate_plan"]["journeys"], run["driver_parallel"]), ("quick", ["zoom-to-level"], 2))
+        self.assertEqual(self.verify("gates").returncode, 0)
+        names = [g["name"] for g in json.loads((self.run_dir / "gates.json").read_text())["gates"]]
+        self.assertEqual(names, ["boundaries", "boundaries_self_test", "verify_quick", "journeys", "ledger-append-only", "contract-change-recorded"])
+        early = self.verify("gates", "--full")
+        self.assertEqual(early.returncode, 3)
+        self.assertIn("no result yet from spec, decisions, tests, architecture", early.stderr)
+        self.all_reviews()
+        refused = self.verify("report")
+        self.assertEqual(refused.returncode, 3)
+        self.assertIn("a pass also needs the full verify command", refused.stderr)
+        self.assertFalse((self.run_dir / "report.json").exists())
+        self.assertFalse(self.full.exists())
+        self.assertEqual(self.verify("gates", "--full").returncode, 0)
+        self.assertEqual(self.report(0)[0]["verdict"], "pass")
+        self.assertEqual(self.full.read_text(), "x\n")
+
+        (self.project / "src" / "ui" / "toolbar.ts").write_text("export const toolbar = 2;\n")
+        self.start()
+        self.verify("gates")
+        self.all_reviews()
+        self.review("spec", "failed", [{"severity": "blocking", "basis": "criterion", "criterion": "x", "summary": "s", "evidence": "e"}])
+        self.report(1)
+        self.assertEqual(self.full.read_text(), "x\n")
+
+    def test_a_failed_journey_fails_the_round(self) -> None:
+        (self.project / "src" / "ui" / "broken").write_text("")
+        self.start()
+        self.assertEqual(self.verify("gates").returncode, 1)
+        self.assertIn("a quick gate did not pass", self.verify("gates", "--full").stderr)
+
+    def test_a_change_outside_the_mapping_runs_everything(self) -> None:
+        (self.project / "tools" / "helper.py").write_text("x = 1\n")
+        plan = self.start()["gate_plan"]
+        self.assertEqual(plan["level"], "full")
+        self.assertIn("tools/helper.py is outside every module", plan["reason"])
+
+    def test_the_run_takes_over_the_journeys_of_check(self) -> None:
+        self.assertEqual(self.verify("check").returncode, 0)
+        self.start()
+        self.assertEqual(self.verify("gates").returncode, 0)
+        self.assertEqual((self.run_dir / "journeys" / "zoom-to-level" / "ran").read_text(), "x")
+        self.assertTrue(json.loads(self.verify("journey", "zoom-to-level").stdout)["reused"])
+
+    # The inherited cases are about a project without the quick level.
+    test_a_journey_runs_once_for_a_candidate = None
+    test_a_probe_runs_in_a_copy_and_is_not_kept = None
+    test_a_new_run_discards_the_journey_of_the_old_candidate = None
 
 
 class ShippedVerifyContentTest(VerifyCase):

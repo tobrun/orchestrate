@@ -104,8 +104,10 @@ Slower techniques, such as mutation or soak tests, get their own named command a
 A required check that is skipped or cannot run is a failure, not a pass.
 
 The verify command runs in every verification and after every repair, so its time is paid many times in one slice.
-State a time budget for it in `docs/verification.md`, for example 60 seconds without the journeys.
-When a slice takes it past the budget, make the tests faster or move the slow technique to its own command; `orchestrate.py stats` shows the longest run for each slice.
+It has a time budget: 300 seconds, or what `mark --verify-budget <seconds>` records. State it in `docs/verification.md`.
+When a run goes past the budget, the orchestrate skill starts no new slice until the command is faster.
+Run independent parts at the same time, make the tests faster, or move the slow technique to its own command; `orchestrate.py stats` shows the longest run for each slice.
+A project with a product driver also gets a quick command for the rounds before the last check; references/product-driver.md says how.
 
 Mutation testing belongs here as a technique with a tool and a threshold, when the project wants that assurance.
 A tool gives the same surviving set each time, so the gaps can be closed once.

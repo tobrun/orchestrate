@@ -65,9 +65,9 @@ Requirements:
 4. Be deterministic: fixed fixtures, fixed viewport, no dependence on the clock or the network beyond the product itself.
 5. Start from a clean state and leave nothing running.
 6. Write only into `--out`, so a journey can run while the verify and publish skills have the code pinned.
-7. Own what it starts. Use a free port and a device or instance of its own, not a fixed one that another process can hold. The verify skill runs one journey at a time, but a developer or another tool can run beside it.
+7. Own what it starts. Use a free port and a device or instance of its own, not a fixed one that another process can hold. Several journeys can then run at the same time; `mark --driver-parallel N` proves it with N `smoke` runs at once, and without that proof the verify skill runs one at a time.
 8. Fail fast. Give each wait a short limit that fits a healthy machine, and make the limit a setting. A boot that waits five minutes before it fails costs five minutes in every review that meets it.
-9. Make "clean state" mean the product's state: clear the product's data. Do not erase and boot a whole device or machine for each run when a clean product on a warm device shows the same thing.
+9. Make "clean state" mean the product's state: clear the product's data. Do not erase and boot a whole device or machine for each run when a clean product on a warm device shows the same thing. When a journey does need a fresh device, start it from a saved snapshot and not from a cold boot.
 
 What the surface means per kind of product:
 
@@ -91,7 +91,9 @@ Keep them fast, or every verification and every repair pays for them.
 
 ## Wiring
 
-- The verify command runs `smoke` and every built journey, so a broken journey fails the gate like a broken test.
+- The verify command runs `smoke` and every built journey, so a broken journey fails the gate like a broken test. It builds the product one time and runs the journeys at the same time, on as many instances as the machine can hold. Journeys that run one after the other make the verify command slower with every feature.
+- Give the project a second command, for example `make verify-quick`, with every check of the verify command except the journeys, and pass it to `mark --verify-quick`. Each module then lists under `journeys` in `architecture.json` the journeys that exercise it. A verification round runs the quick command and the journeys of the changed modules, and the full verify command runs one time before the change passes.
+- A slice that adds a journey adds its name to each module that the journey exercises. `scaffold.py check` refuses a built journey that no module lists. When you are not sure whether a journey exercises a module, list it.
 - `scaffold.py mark --driver "<command>"` runs `<command> --list` and refuses when `smoke` or a built journey is missing from it, or when it lists a planned journey. Then it runs `<command> smoke`.
 - The marker records the command; the verify skill's spec reviewer and the publish skill read it from there.
 

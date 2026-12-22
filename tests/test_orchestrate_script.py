@@ -368,7 +368,7 @@ class HistoryAndStatsTest(OrchestrateCase):
         stats = orchestrate.gather_stats(events, "toolbar-constant")
         self.assertEqual((stats["verifications"], stats["slices_verified"], stats["first_pass"], stats["repairs"], stats["incomplete"]), (6, 3, 1, 3, 1))
         self.assertEqual(stats["slices"]["toolbar-constant S1"], {"verifications": 3, "first_verdict": "fail", "passed": True, "repairs": 1, "implementer": "subagent",
-                                                                 "failed_rounds": 0, "limit": 2, "stop": False, "verify_seconds": None})
+                                                                 "failed_rounds": 0, "limit": 2, "repeated_rules": [], "stop": False, "verify_seconds": None})
         self.assertEqual(stats["by_implementer"], {"orchestrator": {"slices": 1, "first_pass": 1, "repairs": 0},
                                                    "subagent": {"slices": 1, "first_pass": 0, "repairs": 1}})
         self.assertEqual(stats["stuck"], ["toolbar-constant S3"])
@@ -400,6 +400,57 @@ class HistoryAndStatsTest(OrchestrateCase):
         data = json.loads(self.good("stats", "--json"))
         self.assertEqual(data["plan"], self.slug)
         self.assertEqual(data["slices"][f"{self.slug} S1"]["repairs"], 1)
+
+
+class VerifyBudgetTest(OrchestrateCase):
+    def event(self, seconds: float | None, over: bool = False, **extra) -> None:
+        path = self.project / ".orchestrate" / "history" / "events.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a") as handle:
+            handle.write(json.dumps({"schema": "orchestrate-history/v1", "event": "verify-report", "verdict": "pass", "task_source": None,
+                                     "timing": {"verify_seconds": seconds, "budget_seconds": 300, "over_budget": over}, **extra}) + "\n")
+
+    def test_a_slow_verify_command_comes_before_the_next_feature(self) -> None:
+        self.write_plan(plan())
+        self.event(1210, True)
+        self.event(None)  # a later round at the quick level does not hide it
+        self.assertIn("next: speed up: the last full verify command took 1210 s", self.good("status"))
+        self.bad("above its budget of 300 s", "slice", "S1", "in-progress", code=3)
+        self.good("slice", "S1", "in-progress", "--over-budget", "makes verify faster")
+        events = [json.loads(line) for line in (self.project / ".orchestrate" / "history" / "events.jsonl").read_text().splitlines()]
+        self.assertEqual(events[-1]["over_budget"], "makes verify faster")
+
+    def test_the_implementer_gets_the_command_whose_result_is_reused(self) -> None:
+        self.write_plan(plan())
+        self.assertIn("run from their worktree: true", self.good("slice", "S1", "in-progress"))
+        left = self.project / ".orchestrate" / "gates" / "check.py"
+        left.parent.mkdir(exist_ok=True)
+        left.write_text("")
+        self.write_plan(plan())
+        self.assertIn("/.orchestrate/gates/check.py", self.good("slice", "S1", "in-progress"))
+
+    def test_a_fast_run_clears_it(self) -> None:
+        self.write_plan(plan())
+        self.event(1210, True)
+        self.event(200)
+        self.assertIn("next: implement: start S1", self.good("status"))
+        self.good("slice", "S1", "in-progress")
+
+    def test_a_rule_that_blocks_twice_goes_back_to_scope(self) -> None:
+        self.write_plan(plan())
+        self.good("slice", "S1", "in-progress")
+        source = f".orchestrate/work/{self.slug}/S1-task.md"
+        for summary in ("first", "second"):
+            self.event(None, verdict="fail", task_source=source, blocking=[{"basis": "criterion", "criterion": "The screen changed.", "summary": summary}])
+        out = self.good("status")
+        self.assertIn("The same rule blocked it twice: 'The screen changed.'. Take that rule back to the scope skill", out)
+
+    def test_both_tools_use_the_same_hard_limit(self) -> None:
+        sys.path.insert(0, str(ROOT / "skills" / "verify" / "scripts"))
+        import verify
+        self.assertEqual((orchestrate.HARD_LIMIT, orchestrate.LOCKFILES), (verify.HARD_LIMIT, verify.LOCKFILES))
+        (self.project / "src" / "ui" / "big.ts").write_text("x\n" * (orchestrate.HARD_LIMIT + 1))
+        self.bad("the verify skill does not start on this change", "size")
 
 
 class SizeAndBacklogTest(OrchestrateCase):

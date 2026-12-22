@@ -58,6 +58,11 @@ The only edits allowed on an existing entry are its `Status`, its `Depends on` l
 Entries are never deleted or reordered.
 `retired` closes a decision that no longer applies and has no replacement.
 
+Closed text does not have to stay where everybody reads it.
+`python3 .orchestrate/scaffold.py archive` moves the text of each superseded or retired entry, word for word, to `docs/decisions-archive.md`.
+The heading and the fields stay in the ledger with the line `Archived: docs/decisions-archive.md`, so ids, references, and the cascade work as before.
+Never move or edit archived text by hand; the verify skill compares it with the base.
+
 ## Relationships and the cascade
 
 `Depends on` is the relationship that makes change propagate.
@@ -73,7 +78,7 @@ When a decision changes:
    - Holds in a changed form: append a new decision that supersedes it, and repeat this procedure for that one.
    - Cannot be settled now: set its status to `needs-review`.
 4. Update `architecture.json` entries that cite a superseded decision so they cite the live one, and change the contract if the boundary itself moved.
-5. Run `python3 .orchestrate/scaffold.py check`.
+5. Run `python3 .orchestrate/scaffold.py archive`, then `python3 .orchestrate/scaffold.py check`.
 
 The check makes the cascade impossible to skip.
 It fails when an accepted decision depends on a superseded or retired one, and when the contract cites a decision that is not accepted.

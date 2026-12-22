@@ -10,7 +10,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, and a project set up by the scaffold skill. Reviewer independence needs a harness that can start subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.4.1"
+  version: "0.5.0"
 ---
 
 # Verify
@@ -20,7 +20,7 @@ The result is a verdict and a report at `.orchestrate/verify/report.json`.
 
 This skill judges; it does not repair.
 It never edits product code, tests, the ledger, the contract, or the plan, and it never commits.
-It writes only inside `.orchestrate/verify/`, which it keeps out of version control.
+It writes only inside `.orchestrate/verify/` and `.orchestrate/gates/`, which it keeps out of version control.
 Fixing what it finds is the caller's job, followed by a new verification of the new candidate.
 
 Most invocations come from another skill.
@@ -57,30 +57,37 @@ Below, `SKILL_ROOT` stands for that path.
 python3 SKILL_ROOT/scripts/verify.py start --task <file>      # or --task-text "<statement>", and --base <ref> when needed
 ```
 
-This confirms the project is scaffolded, pins the candidate by content hash, and writes `.orchestrate/verify/run.json`.
+This confirms the project is scaffolded, pins the candidate by content hash, writes `.orchestrate/verify/run.json`, and starts the gates in the background.
 The output lists the changed files and modules, the gate commands, the required reviewers, and an `attention` list of changes to evidence-producing surfaces: a deleted test, a widened contract, a new lint or type suppression, a skipped test, or a comment that excuses a shortcut.
 Review is scaled to risk, not only to size.
 A change of at most 80 lines that leaves the ledger, the contract, and the evidence surfaces alone gets one `combined` reviewer for every question; anything larger or riskier gets one reviewer per question.
 A change that touches a path the contract lists under `risk`, such as a migration or an authorization check, or whose task statement says `Reversibility: one-way`, always gets separate reviewers plus `security`, whatever its size; the tool decides this, not you.
 Pass `--review full` when the caller asks for the full review regardless of size.
 
+`start` refuses a change of more than 1200 lines outside tests: reviews of a change that large do not settle.
+Return that to the caller, who splits the change.
+Pass `--oversize "<their words>"` only when the developer accepted the size. A sentence in the task statement does not accept it.
+
 When the previous run of the same task failed and the code changed, `start` opens a repair round and `run.json` has a `repair` entry.
-The gates run in full. The reviewers confirm the earlier findings and review the files the repair changed; they do not search the whole change again.
+The gates run again. The reviewers confirm the earlier findings and review the files the repair changed; they do not search the whole change again.
 Pass `--fresh` for a full review when the repair rewrote most of the change.
 If it exits 3 with "not scaffolded", stop and tell the caller to run the scaffold skill.
 
-### 2. Run the gates and the reviewers in parallel
+### 2. Start the reviewers while the gates run
 
-Start the gates as a background subprocess:
+The gates already run; `start` launched them.
+Do not wait for them. No command waits for the gates alone, and `report` waits for them at the end.
 
-```bash
-python3 SKILL_ROOT/scripts/verify.py gates
-```
+They run the project's boundary checker, its self-test, the invariants check when the marker records one, and the verify command from the scaffold marker, then two checks that need history: decisions were appended and not rewritten, and a contract change came with a new decision.
+`gate_plan` in `run.json` says at which level:
 
-It runs the project's boundary checker, its self-test, the invariants check when the marker records one, and the verify command from the scaffold marker, then two checks that need history: decisions were appended and not rewritten, and a contract change came with a new decision.
+- `full`: the full verify command runs in this round.
+- `quick`: the project's quick command runs with the journeys of the changed modules. The full verify command runs one time, at the end, in step 4.
+
+A command that already passed on exactly this code is not run again; its result is kept, and the gate says so.
 Logs go to `.orchestrate/verify/`.
 
-While the gates run, read references/reviewers.md and start one fresh subagent per required reviewer, all in one batch so they run concurrently, in the background when the harness allows it so the caller stays free to talk to the developer.
+Read references/reviewers.md and start one fresh subagent per required reviewer, all in one batch so they run concurrently, in the background when the harness allows it so the caller stays free to talk to the developer.
 Give each exactly the brief from that reference: the rules, what may block, the result format, its own section, and in a repair round the section "A repair round"; the `combined` reviewer gets the section for each question in `review_questions`.
 Each reviewer writes its result to `.orchestrate/verify/reviews/<reviewer>.json`.
 
@@ -107,11 +114,16 @@ The report recomputes the candidate hash; if anything changed, the evidence is s
 
 ### 4. Write the verdict
 
-When the gates and every reviewer have finished, and not before: the verdict deletes the disposable copies, and the tool refuses while a reviewer that took a copy has no result.
+When every reviewer has finished, and not before: the verdict deletes the disposable copies, and the tool refuses while a reviewer that took a copy has no result.
 
 ```bash
 python3 SKILL_ROOT/scripts/verify.py report
 ```
+
+`report` waits for the gates, so run it as a background subprocess when they can take longer than the harness allows one command.
+At the `quick` level, a run with nothing left to fail has no verdict yet: `report` exits 3 and names the next command.
+Run `python3 SKILL_ROOT/scripts/verify.py gates --full` as a background subprocess, then `report` again.
+A failed round skips the full run, because the repair changes the code anyway.
 
 | Exit | Verdict | Meaning |
 |---|---|---|
@@ -134,7 +146,8 @@ Before delivering, confirm:
 
 Every command is safe to repeat; `start` discards the previous run's working files.
 What each run concluded is not discarded: `report` appends the verdict, the findings with their bases, and the reviewers' friction to `.orchestrate/history/events.jsonl`, which git ignores.
-If a gate command hangs, rerun `gates` with `--timeout`; a timeout is reported as blocked.
+If a gate command hangs, run `gates --rerun --timeout <seconds>`; a timeout is reported as blocked. `--rerun` also ignores kept results, for example after a change to the toolchain.
+If the harness ends background processes, pass `--no-gates` to `start`, and run `gates` yourself at the same time as the reviewers.
 If a reviewer subagent dies or returns a malformed result, start that reviewer again; do not write its result for it.
 If it cannot be started again, `report --abandon` writes the verdict without it; a required review that is missing makes the verdict `incomplete`.
 If a reviewer and a gate disagree, report both; do not reconcile them.
@@ -149,6 +162,7 @@ Return to the caller:
 - For `incomplete`: each gap and what would close it.
 - Advisory findings, separately, as suggestions that do not affect the verdict.
 - Friction the reviewers reported, for the caller to log.
+- The `notes` of the report: a verify command over its time budget, a review over its limit, and what a reviewer did not reach.
 
 Do not fix anything, and do not soften the verdict.
 
@@ -156,4 +170,4 @@ Do not fix anything, and do not soften the verdict.
 
 - references/reviewers.md: the brief, method, and result format for each reviewer.
 - references/report-format.md: the run record, the report schema, and how a calling skill consumes them.
-- scripts/verify.py: candidate pinning, repair rounds, gate execution, journeys, history checks, and the verdict.
+- scripts/verify.py: candidate pinning, the size limit, repair rounds, background gates and kept results, journeys, the decisions extract, history checks, and the verdict.

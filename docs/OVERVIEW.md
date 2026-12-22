@@ -65,6 +65,7 @@ They communicate through files in the project they work on.
 | Path | Owner | Holds |
 |---|---|---|
 | `docs/decisions.md` | `scaffold`, then `orchestrate` | The decision ledger: append-only entries with status, who decided, and what each depends on. |
+| `docs/decisions-archive.md` | `scaffold.py archive` | The text of superseded and retired decisions, moved out of the ledger word for word. |
 | `architecture.json` | `scaffold` | Modules, what each may depend on, and exceptions; enforced by the project's boundary checker. Also invariants beyond imports, the risk surfaces that force a full review, and the project's suppression markers. |
 | `docs/features.md` | `scaffold`, then slices | The product as its user sees it: each feature and the journey the product driver runs to exercise it. |
 | `docs/verification.md`, `docs/discovery.md` | `scaffold` | Which verification techniques are adopted, and what the interview settled or deferred. |
@@ -81,6 +82,8 @@ They communicate through files in the project they work on.
 
 - No slice starts before the developer approved the plan, and scoping changes no project file.
 - A slice is marked verified only by a pass verdict for the exact code in the tree, identified by a content hash.
+- That verdict rests on one full run of the verify command on that code, also when the rounds before it ran a quick command and the journeys of the changed modules.
+- No verification starts on a change of more than 1200 lines outside tests unless the developer accepted the size, and no new slice starts while the verify command is over its time budget.
 - A slice is published only from that verified code, with at least one piece of evidence.
 - Existing ledger decisions cannot be rewritten, and a contract change needs a new decision.
 - A reviewer can block only on a stated basis: an acceptance criterion, an accepted decision, the contract, a regression, weakened evidence, or a security flaw. Everything else is advisory.

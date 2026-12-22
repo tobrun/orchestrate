@@ -10,7 +10,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, an authenticated GitHub CLI (gh), a GitHub remote named origin, and a project that the scaffold and verify skills have run on."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.4.1"
+  version: "0.5.0"
 ---
 
 # Publish

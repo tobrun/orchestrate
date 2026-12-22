@@ -638,6 +638,78 @@ class DriverInvariantsAndRiskTest(ProjectCase):
         self.assertLessEqual(sum(1 for line in shipped.splitlines()[1:-1] if line.strip()), scaffold.BLOCK_MAX_LINES)
 
 
+class ArchiveTest(ProjectCase):
+    def close_d2(self) -> None:
+        ledger = self.project / "docs" / "decisions.md"
+        ledger.write_text(LEDGER.replace("- Enforced by: tsconfig strict mode\n", "- Enforced by: tsconfig strict mode\n\nContext: Types.\n\n```text\n## D-0009: not a heading\n```\n")
+                          .replace("## D-0002: TypeScript on Node\n\n- Status: accepted", "## D-0002: TypeScript on Node\n\n- Status: superseded")
+                          .replace("- Depends on: D-0002", "- Depends on: D-0005")
+                          + "\n## D-0005: Kotlin\n\n- Status: accepted\n- Date: 2026-12-12\n- Decided by: human (tester)\n- Depends on: none\n- Supersedes: D-0002\n- Enforced by: the build\n\nContext: Live text.\n")
+
+    def test_closed_text_moves_and_the_ledger_stays_valid(self) -> None:
+        self.close_d2()
+        self.assertIn("archived 1 decision(s)", self.assert_ok("archive").stdout)
+        ledger, archive = ((self.project / "docs" / n).read_text() for n in ("decisions.md", "decisions-archive.md"))
+        self.assertIn("- Status: superseded", ledger)
+        self.assertIn("Archived: docs/decisions-archive.md", ledger)
+        self.assertNotIn("Context: Types.", ledger)
+        self.assertIn("Context: Live text.", ledger)
+        self.assertIn("## D-0002: TypeScript on Node\n\nContext: Types.", archive)
+        self.assertIn("## D-0009: not a heading", archive)
+        self.assert_ok("check")
+        self.assertEqual(self.assert_ok("next-id").stdout.strip(), "D-0006")
+        self.assertIn("nothing to archive", self.assert_ok("archive").stdout)
+        self.assertEqual((self.project / "docs" / "decisions.md").read_text(), ledger)
+
+    def test_a_lost_archive_entry_is_an_error(self) -> None:
+        self.close_d2()
+        self.assert_ok("archive")
+        (self.project / "docs" / "decisions-archive.md").unlink()
+        result = self.tool("check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("D-0002 points to docs/decisions-archive.md, which does not have it", result.stderr)
+
+
+class QuickVerifyTest(ProjectCase):
+    def test_module_journeys_are_checked_against_the_feature_map(self) -> None:
+        (self.project / "docs" / "features.md").write_text(
+            "# Features\n\n| Feature | Journey | Status | What the user can do |\n|---|---|---|---|\n| Zoom | zoom | built | Zoom the map. |\n")
+        contract = self.contract()
+        contract["modules"]["ui"]["journeys"] = ["zom"]
+        self.write_contract(contract)
+        result = self.tool("check")
+        self.assertIn("module 'ui' lists journey 'zom', which is not in docs/features.md", result.stderr)
+        self.assertIn("no module lists the built journey 'zoom'", result.stderr)
+        contract["modules"]["ui"]["journeys"] = ["zoom"]
+        self.write_contract(contract)
+        self.assert_ok("check")
+
+    def test_the_marker_records_the_budget_and_the_quick_command(self) -> None:
+        self.assertEqual(self.mark("true", "greenfield", "--verify-quick", "true", "--verify-budget", "120").returncode, 0)
+        marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())
+        self.assertEqual((marker["commands"]["verify_quick"], marker["verify_budget_seconds"]), ("true", 120))
+        self.assert_ok("status")
+        failed = self.mark("true", "greenfield", "--verify-quick", "false")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("the verify_quick command failed", failed.stderr)
+
+    def test_quick_needs_a_journey_list_in_every_module_when_there_is_a_driver(self) -> None:
+        result = self.mark("true", "greenfield", "--driver", "true", "--verify-quick", "true")
+        self.assertIn("--verify-quick needs the list 'journeys' in every module", result.stderr)
+
+    def test_parallel_runs_must_not_share_a_resource(self) -> None:
+        driver = self.project / "drive.py"
+        driver.write_text("import json, os, sys, time\nif sys.argv[1] == '--list':\n    print('smoke'); sys.exit()\n"
+                          "os.mkdir('device')\ntime.sleep(1)\nos.rmdir('device')\nprint(json.dumps({'journey': 'smoke', 'status': 'passed'}))\n")
+        (self.project / "docs" / "features.md").write_text(
+            "# Features\n\n| Feature | Journey | Status | What the user can do |\n|---|---|---|---|\n| Zoom | zoom | planned | Zoom the map. |\n")
+        command = f'"{sys.executable}" drive.py'
+        self.assertEqual(self.mark("true", "greenfield", "--driver", command).returncode, 0)
+        shared = self.mark("true", "greenfield", "--driver", command, "--driver-parallel", "2")
+        self.assertEqual(shared.returncode, 1)
+        self.assertIn("also with 2 runs at the same time", shared.stderr)
+
+
 class ShippedContentTest(unittest.TestCase):
     def test_tool_version_follows_release(self) -> None:
         release = json.loads((ROOT / "release.json").read_text())

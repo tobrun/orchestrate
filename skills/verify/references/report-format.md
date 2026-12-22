@@ -10,10 +10,20 @@ Each verdict is also appended, in condensed form, to `.orchestrate/history/event
 | `journeys/<name>/` | `journey` | One journey's captures and `result.json`: the exit code, the seconds, and the JSON the driver printed |
 | `run.json` | `start` | The pinned candidate, the base, changed files, modules and line count, gate commands, the review mode with its reason, the questions to answer, required reviewers, attention list, risk surfaces touched, reversibility, the product driver, the second harness when one was named, and `repair` in a repair round |
 | `task.md` | `start` | The task statement the caller supplied |
-| `<gate>.log` | `gates` | Full output of each gate command |
-| `gates.json` | `gates` | Status of each gate |
+| `decisions.md` | `start` | The ledger for this change: the decisions that bear on it in full, and the others as titles |
+| `<gate>.log` | the gates | Full output of each gate command |
+| `gates.json` | the gates | Status of each gate, and the level they ran at |
+| `gates.out` | the gates | What the background process printed, for when it ended without a result |
 | `reviews/<reviewer>.json` | each reviewer | One reviewer's result |
 | `report.json` | `report` | The verdict |
+
+`.orchestrate/gates/` is beside it and survives a new run:
+
+| File | Holds |
+|---|---|
+| `results.json` | The gate commands that passed, with the hash of the code they passed on |
+| `journeys/<name>/` | Journeys that `check` ran |
+| `check.py` | A command that runs `verify.py check` from any worktree, for whoever implements a change |
 
 ## Calling verify from another skill
 
@@ -50,10 +60,28 @@ The new run is then a repair round, and `run.json` says so:
 }
 ```
 
-The gates run in full in every round.
+The gates run in every round, at the level the next section describes.
 The reviewers confirm the earlier findings and review the changed files; references/reviewers.md has their rules.
 A new `coverage` finding outside `changed_files`, not marked `carried`, counts as advisory, with the reason under `demoted`.
 `start --fresh` opens a full review instead, for example after a repair that rewrote most of the change.
+
+## Gate levels
+
+`gate_plan` in `run.json` has the level, the reason, and the journeys.
+
+- `quick` needs three things: the marker has `commands.verify_quick`, every changed file except Markdown is inside a module, and, in a project with a driver, each of those modules lists its `journeys` in `architecture.json`. The gates then run the quick command and those journeys, or `smoke` when the modules list none.
+- `full` is every other case. A build file, the driver, or the contract can affect any journey, so a change to one runs everything.
+
+A `pass` always rests on one full run of the verify command on the candidate.
+At the `quick` level `report` refuses to pass before `gates --full` ran, and `gates --full` refuses to run before every quick gate passed and every required review has a result.
+
+## Kept results
+
+A command that passed is not run again on the same code.
+The same code means the same content in every tracked and untracked, non-ignored file, except `docs/backlog.md`, which the orchestrate tool writes between the implementer's check and the verification.
+`verify.py check` fills the same store before a run exists, so the implementer's last check counts for the verification.
+A gate with a kept result has `"reused": true`, and its `seconds` are those of the real run.
+Only a pass is kept. What git ignores is not part of the comparison: after a change to the toolchain or to installed dependencies alone, use `gates --rerun`.
 
 ## report.json
 
@@ -78,6 +106,7 @@ A new `coverage` finding outside `changed_files`, not marked `carried`, counts a
   "not_applicable_reviewers": [],
   "repair": null,
   "journeys": [{"journey": "zoom-to-level", "status": "passed", "seconds": 12.4, "current": true}],
+  "timing": {"verify_seconds": 41.0, "budget_seconds": 300, "over_budget": false, "gates_minutes": 0.8, "review_minutes": {"spec": 4.2, "tests": 9.5}},
   "blocking": [
     {"reviewer": "tests", "severity": "blocking", "basis": "coverage", "criterion": "...", "summary": "...", "file": "src/sync/merge.ts", "line": 48, "evidence": "..."}
   ],
@@ -99,6 +128,7 @@ A new `coverage` finding outside `changed_files`, not marked `carried`, counts a
 - `risk` lists the surfaces from the contract's `risk` list that the change touches, and `reversibility` and `undo` repeat what the task statement says. The publish skill renders them at the top of the description.
 - `repair` repeats the entry from `run.json`, and is `null` for a first review.
 - `journeys` lists each journey the `journey` command ran, with its seconds. `current` is false for a result from an earlier candidate.
+- `timing` compares the full verify command with the budget from the marker, 300 seconds by default. `verify_seconds` is `null` when only the quick level ran. Over budget does not change the verdict; the orchestrate tool then asks for a faster verify command before the next slice.
 - An advisory finding with `demoted` was reported as blocking; the text says why it does not block.
 - `reviews[].model` is present when a reviewer recorded the model that ran it.
 
@@ -114,6 +144,9 @@ A result from a reviewer that `run.json` lists under `not_applicable_reviewers` 
 
 `report` refuses to write a verdict while a reviewer that took a disposable copy has no result file, because the verdict deletes the copies.
 Pass `--abandon` only when that reviewer died.
+
+`start` refuses a change of more than 1200 lines outside tests, lock files, ignored paths, and the backlog, unless `--oversize` has the developer's words.
+The report repeats them under `notes`.
 
 ## The attention list
 
@@ -134,7 +167,8 @@ The last three are the usual ways an agent gets to green without fixing the caus
 
 ## Run history
 
-`report` appends one line to `.orchestrate/history/events.jsonl`:
+`report` appends one line to `.orchestrate/history/events.jsonl`.
+In a linked git worktree the file is the one in the main worktree, so the record outlives the worktree of a slice.
 
 ```json
 {"schema": "orchestrate-history/v1", "at": "2026-12-11T14:02:11+0100", "tool": "verify", "event": "verify-report", "verdict": "fail", "candidate": "9f2c...", "task_source": ".orchestrate/work/zoom-commands/S2-task.md", "review_mode": "separate: 212 changed lines, above 80", "gates": [{"name": "verify", "status": "passed", "seconds": 41.0}], "reviews": [{"reviewer": "tests", "status": "failed", "independence": "subagent", "model": null}], "blocking": [{"reviewer": "tests", "basis": "criterion", "summary": "...", "file": "src/sync/merge.ts"}], "advisory": [], "friction": [], "gaps": []}
@@ -147,5 +181,5 @@ The scope, orchestrate, publish, and retro tools append their own events to the 
 
 Two gates compare the candidate with the base, which the project's own check cannot do.
 
-- `ledger-append-only` fails when a decision that existed at the base was deleted, retitled, or had its text changed. Only `Status`, `Depends on`, and `Enforced by` may change.
+- `ledger-append-only` fails when a decision that existed at the base was deleted, retitled, or had its text changed. Only `Status`, `Depends on`, and `Enforced by` may change. Text that `scaffold.py archive` moved to `docs/decisions-archive.md` counts as unchanged, and an edit of it there fails.
 - `contract-change-recorded` fails when the policy in `architecture.json` changed and `docs/decisions.md` gained no new decision. Whether the new decision really justifies the change is the `decisions` reviewer's question.

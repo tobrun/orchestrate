@@ -8,8 +8,10 @@ Usage:
   scaffold.py next-id                  print the next free decision id
   scaffold.py impact D-0004            list everything that rests on a decision
   scaffold.py check [--ledger-only]    validate ledger, discovery, contract, plan, feature map, and AGENTS.md
+  scaffold.py archive                  move the text of superseded and retired decisions out of the ledger
   scaffold.py mark --mode ... --verify CMD --boundaries CMD --boundaries-self-test CMD
-                   (--driver CMD | --no-driver REASON) [--invariants CMD]
+                   (--driver CMD [--driver-parallel N] | --no-driver REASON) [--invariants CMD]
+                   [--verify-quick CMD] [--verify-budget SECONDS]
                                        run the gates, then write the scaffold marker
   scaffold.py status                   exit 0 only if the project is scaffolded
 
@@ -20,6 +22,7 @@ Exit codes: 0 success, 1 a check failed, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import fnmatch
 import hashlib
@@ -30,11 +33,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 LEDGER = "docs/decisions.md"
+ARCHIVE = "docs/decisions-archive.md"
 ARCHITECTURE_DOC = "docs/architecture.md"
 PLAN = "docs/verification.md"
 DISCOVERY = "docs/discovery.md"
@@ -56,6 +61,8 @@ JOURNEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 FEATURE_STATUSES = ("planned", "built")
 # Every driver has this journey: start the built product from a clean state, confirm it is up, stop it.
 SMOKE = "smoke"
+# The longest the verify command may take, in seconds. The verify skill uses the same default when the marker sets none.
+VERIFY_BUDGET = 300
 
 STATUSES = ("proposed", "accepted", "needs-review", "superseded", "retired")
 DEAD = ("superseded", "retired")
@@ -119,6 +126,12 @@ HEADING_RE = re.compile(r"^## (D-(\d{4,})): (\S.*)$")
 FIELD_RE = re.compile(r"^- ([A-Za-z][A-Za-z ]*): ?(.*)$")
 ID_RE = re.compile(r"^D-\d{4,}$")
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+ARCHIVED_LINE = f"Archived: {ARCHIVE}"
+ARCHIVE_HEADER = f"""# Decision archive
+
+The text of superseded and retired decisions, moved here from {LEDGER} by `scaffold.py archive`.
+Each entry keeps its heading and its fields in the ledger. Nothing here applies any more, and nothing here is edited.
+"""
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -324,7 +337,52 @@ def load_ledger(root: Path, report: Report) -> dict[str, dict]:
                     report.error(f"{LEDGER}: {did} is accepted but depends on {ref}, which is only proposed")
         if status == "needs-review":
             report.warn(f"{LEDGER}: {did} needs review; do not build on it until it is resolved")
+    check_archive(root, decisions, report)
     return decisions
+
+
+def headings(text: str) -> list[tuple[int, str]]:
+    """(line index, decision id) for each decision heading outside a code fence."""
+    found, fence = [], None
+    for index, line in enumerate(text.splitlines()):
+        stripped = line.strip()
+        if fence:
+            fence = None if stripped.startswith(fence) else fence
+        elif stripped.startswith(("```", "~~~")):
+            fence = stripped[:3]
+        else:
+            match = HEADING_RE.fullmatch(line.rstrip())
+            if match:
+                found.append((index, match.group(1)))
+    return found
+
+
+def entry_text(lines: list[str], start: int, end: int) -> int:
+    """The index at which the text of an entry starts: after its heading and its fields."""
+    index = start + 1
+    while index < end and (not lines[index].strip() or FIELD_RE.fullmatch(lines[index].rstrip())):
+        index += 1
+    return index
+
+
+def check_archive(root: Path, decisions: dict[str, dict], report: Report) -> None:
+    """Every entry that points to the archive is closed, and its text is there."""
+    path = root / ARCHIVE
+    archived = [did for _, did in headings(path.read_text(encoding="utf-8"))] if path.is_file() else []
+    for did in sorted({d for d in archived if archived.count(d) > 1}):
+        report.error(f"{ARCHIVE}: {did} is there twice")
+    lines = (root / LEDGER).read_text(encoding="utf-8").splitlines()
+    places = headings("\n".join(lines))
+    pointing = set()
+    for (start, did), (end, _) in zip(places, [*places[1:], (len(lines), "")]):
+        if ARCHIVED_LINE in (line.strip() for line in lines[entry_text(lines, start, end):end]):
+            pointing.add(did)
+            if did not in archived:
+                report.error(f"{LEDGER}: {did} points to {ARCHIVE}, which does not have it")
+            if decisions.get(did, {}).get("status") not in DEAD:
+                report.error(f"{LEDGER}: {did} is archived but its status is '{decisions.get(did, {}).get('status')}'; only a superseded or retired decision is archived")
+    for did in sorted(set(archived) - pointing):
+        report.error(f"{ARCHIVE}: {did} is there, but its entry in {LEDGER} has no line '{ARCHIVED_LINE}'")
 
 
 def cite(decisions: dict[str, dict], ref: object, where: str, report: Report) -> None:
@@ -409,10 +467,12 @@ def load_contract(root: Path, decisions: dict[str, dict], report: Report) -> dic
         if not isinstance(module, dict):
             report.error(f"{where} must be an object")
             continue
-        for key in sorted(module.keys() - {"purpose", "paths", "public_entry", "may_depend_on", "decisions", "planned"}):
+        for key in sorted(module.keys() - {"purpose", "paths", "public_entry", "may_depend_on", "decisions", "planned", "journeys"}):
             report.error(f"{where}: unknown key '{key}'")
         if not isinstance(module.get("purpose"), str) or not module["purpose"].strip():
             report.error(f"{where}: purpose must state the responsibility the module owns")
+        if "journeys" in module and not (isinstance(module["journeys"], list) and all(isinstance(j, str) and JOURNEY_RE.fullmatch(j) for j in module["journeys"])):
+            report.error(f"{where}: journeys must be a list of journey names from {FEATURES} (empty when no journey exercises the module)")
         planned = module.get("planned", False)
         if not isinstance(planned, bool):
             report.error(f"{where}: planned must be true or false")
@@ -782,9 +842,25 @@ def static_checks(root: Path, report: Report, verify_command: str | None = None,
     load_plan(root, report)
     if driver is None:
         driver = bool(marker_commands(root).get("driver"))
-    load_features(root, report, required=driver)
+    check_module_journeys(contract, load_features(root, report, required=driver), report)
     load_agents(root, report, verify_command)
     return contract
+
+
+def check_module_journeys(contract: dict | None, journeys: dict[str, str], report: Report) -> None:
+    """The mapping decides which journeys a round runs, so a name that does not exist or a journey nobody lists is an error."""
+    modules = (contract or {}).get("modules")
+    listing = {n: m["journeys"] for n, m in (modules.items() if isinstance(modules, dict) else []) if isinstance(m, dict) and isinstance(m.get("journeys"), list)}
+    if not listing:
+        return
+    listed = {str(journey) for names in listing.values() for journey in names}
+    for name, names in listing.items():
+        for journey in names:
+            if journey != SMOKE and journey not in journeys:
+                report.error(f"{CONTRACT}: module '{name}' lists journey '{journey}', which is not in {FEATURES}")
+    for journey, status in journeys.items():
+        if status == "built" and journey not in listed:
+            report.error(f"{CONTRACT}: no module lists the built journey '{journey}' under 'journeys', so no change would run it before the last check")
 
 
 def marker_commands(root: Path) -> dict:
@@ -875,6 +951,36 @@ def cmd_impact(root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_archive(root: Path, _args: argparse.Namespace) -> int:
+    """Move the text of closed decisions to the archive. Headings and fields stay, so ids, references, and the cascade still work."""
+    report = Report()
+    decisions = load_ledger(root, report)
+    if report.errors:
+        report.emit()
+        print("not archived: fix the errors above", file=sys.stderr)
+        return 1
+    path, archive = root / LEDGER, root / ARCHIVE
+    lines = path.read_text(encoding="utf-8").splitlines()
+    places = headings("\n".join(lines))
+    kept, moved, position = [], [], 0
+    for (start, did), (end, _) in zip(places, [*places[1:], (len(lines), "")]):
+        first = entry_text(lines, start, end)
+        text = "\n".join(lines[first:end]).strip("\n")
+        if decisions[did]["status"] not in DEAD or not text.strip() or text.strip() == ARCHIVED_LINE:
+            continue
+        kept += [*lines[position:first], ARCHIVED_LINE, ""]
+        moved.append((did, f"## {did}: {decisions[did]['title']}\n\n{text}\n"))
+        position = end
+    if not moved:
+        print("nothing to archive")
+        return 0
+    before = archive.read_text(encoding="utf-8") if archive.is_file() else ARCHIVE_HEADER
+    archive.write_text("\n".join([before.rstrip("\n") + "\n", *(text for _, text in moved)]), encoding="utf-8")
+    path.write_text("\n".join([*kept, *lines[position:]]).rstrip("\n") + "\n", encoding="utf-8")
+    print(f"archived {len(moved)} decision(s) in {ARCHIVE}: {', '.join(did for did, _ in moved)}")
+    return 0
+
+
 def cmd_check(root: Path, args: argparse.Namespace) -> int:
     report = Report()
     if args.ledger_only:
@@ -894,6 +1000,7 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
         "boundaries_self_test": args.boundaries_self_test,
         **({"invariants": args.invariants} if args.invariants is not None else {}),
         "verify": args.verify,
+        **({"verify_quick": args.verify_quick} if args.verify_quick is not None else {}),
     }
     driver = (args.driver or "").strip()
     no_driver = (args.no_driver or "").strip()
@@ -906,7 +1013,15 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
         report.error("the driver command is empty")
     if args.no_driver is not None and len(no_driver) < 20:
         report.error("--no-driver needs the reason this product cannot be driven end to end, in a sentence")
+    if args.verify_budget is not None and args.verify_budget < 1:
+        report.error("--verify-budget must be a positive number of seconds")
+    if args.driver_parallel is not None and (args.driver_parallel < 1 or not driver):
+        report.error("--driver-parallel must be a positive number, and it needs --driver")
     contract = static_checks(root, report, args.verify, driver=bool(driver))
+    if args.verify_quick is not None and driver and contract:
+        silent = [n for n, m in contract["modules"].items() if isinstance(m, dict) and not isinstance(m.get("journeys"), list)]
+        if silent:
+            report.error(f"{CONTRACT}: --verify-quick needs the list 'journeys' in every module, so a round knows what to run; missing in {', '.join(silent)}")
     if contract and contract.get("invariants") and args.invariants is None:
         report.error(f"{CONTRACT} declares invariants; pass --invariants with the command that checks them and proves it rejects each fixture")
     needs_review = [w for w in report.warnings if "needs review" in w]
@@ -929,9 +1044,13 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
         marker.unlink()  # A failed re-run must not leave a stale claim of completion.
     for name, command in commands.items():
         print(f"running {name}: {command}", flush=True)
+        started = time.monotonic()
         if subprocess.run(command, shell=True, cwd=root, check=False).returncode != 0:
             print(f"error: the {name} command failed; not marked", file=sys.stderr)
             return 1
+        seconds, budget = time.monotonic() - started, args.verify_budget or VERIFY_BUDGET
+        if name == "verify" and seconds > budget:
+            print(f"warning: the verify command took {seconds:.0f} s, above its budget of {budget} s; make it faster before the first slice", file=sys.stderr)
     if driver:
         print(f"running driver: {driver} --list", flush=True)
         listing = subprocess.run(f"{driver} --list", shell=True, cwd=root, capture_output=True, text=True, check=False)
@@ -947,17 +1066,24 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
             print(f"error: '{driver} --list' must print '{SMOKE}' and every built journey in {FEATURES}, one per line, "
                   f"and no planned journey ({detail}); not marked", file=sys.stderr)
             return 1
-        with tempfile.TemporaryDirectory(prefix="orchestrate-smoke-") as out:
-            print(f"running driver: {driver} {SMOKE} --out {shlex.quote(out)}", flush=True)
-            smoke = subprocess.run(f"{driver} {SMOKE} --out {shlex.quote(out)}", shell=True, cwd=root,
-                                   capture_output=True, text=True, check=False)
-        result = driver_result(smoke.stdout)
-        if smoke.returncode != 0 or not result or result.get("journey") != SMOKE or result.get("status") != "passed":
-            sys.stdout.write(smoke.stdout)
-            sys.stderr.write(smoke.stderr)
-            print(f"error: '{driver} {SMOKE}' must start the product, exit 0, and print a JSON object with "
-                  f"\"journey\": \"{SMOKE}\" and \"status\": \"passed\"; not marked", file=sys.stderr)
-            return 1
+        parallel = args.driver_parallel or 1
+
+        def smoke_run(number: int) -> tuple[subprocess.CompletedProcess, dict | None]:
+            with tempfile.TemporaryDirectory(prefix=f"orchestrate-smoke-{number}-") as out:
+                run = subprocess.run(f"{driver} {SMOKE} --out {shlex.quote(out)}", shell=True, cwd=root, capture_output=True, text=True, check=False)
+            return run, driver_result(run.stdout)
+
+        print(f"running driver: {driver} {SMOKE} --out <temporary directory>{f', {parallel} at the same time' if parallel > 1 else ''}", flush=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=parallel) as pool:
+            runs = list(pool.map(smoke_run, range(parallel)))
+        for smoke, result in runs:
+            if smoke.returncode != 0 or not result or result.get("journey") != SMOKE or result.get("status") != "passed":
+                sys.stdout.write(smoke.stdout)
+                sys.stderr.write(smoke.stderr)
+                print(f"error: '{driver} {SMOKE}' must start the product, exit 0, and print a JSON object with "
+                      f"\"journey\": \"{SMOKE}\" and \"status\": \"passed\""
+                      + (f", also with {parallel} runs at the same time" if parallel > 1 else "") + "; not marked", file=sys.stderr)
+                return 1
         commands["driver"] = driver
 
     data = {
@@ -977,6 +1103,8 @@ def cmd_mark(root: Path, args: argparse.Namespace) -> int:
         },
         "commands": commands,
         **({} if driver else {"no_driver_reason": no_driver}),
+        "verify_budget_seconds": args.verify_budget or VERIFY_BUDGET,
+        **({"driver_parallel": args.driver_parallel} if args.driver_parallel else {}),
         "tool_sha256": tool_hash(root),
     }
     marker.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -1005,9 +1133,12 @@ def cmd_status(root: Path, _args: argparse.Namespace) -> int:
         for name in ("verify", "boundaries", "boundaries_self_test"):
             if data and (not isinstance(commands.get(name), str) or not commands[name].strip()):
                 report.error(f"{MARKER}: commands.{name} is missing")
-        for name in ("invariants", "driver"):
+        for name in ("invariants", "driver", "verify_quick"):
             if name in commands and (not isinstance(commands[name], str) or not commands[name].strip()):
                 report.error(f"{MARKER}: commands.{name} is empty")
+        for name in ("verify_budget_seconds", "driver_parallel"):
+            if name in data and (type(data[name]) is not int or data[name] < 1):
+                report.error(f"{MARKER}: {name} must be a positive number")
         recorded = data.get("tool_sha256")
         if recorded and recorded != tool_hash(root):
             report.error(f"{TOOL}: differs from the copy the marker was written with; restore it, or rerun the scaffold skill's install and mark steps")
@@ -1034,6 +1165,7 @@ def main() -> int:
     impact = sub.add_parser("impact", parents=[common], help="list everything that rests on a decision")
     impact.add_argument("decision", help="decision id, for example D-0004")
     impact.set_defaults(run=cmd_impact)
+    sub.add_parser("archive", parents=[common], help="move the text of superseded and retired decisions to the archive").set_defaults(run=cmd_archive)
     check = sub.add_parser("check", parents=[common], help="validate ledger, discovery, contract, plan, feature map, and AGENTS.md")
     check.add_argument("--ledger-only", action="store_true", help="validate only the decision ledger")
     check.set_defaults(run=cmd_check)
@@ -1046,6 +1178,9 @@ def main() -> int:
     product = mark.add_mutually_exclusive_group(required=True)
     product.add_argument("--driver", help="command that runs a named journey against the built product; '<command> --list' prints the journeys, and '<command> smoke' must pass")
     product.add_argument("--no-driver", help="why this product cannot be driven end to end")
+    mark.add_argument("--driver-parallel", type=int, metavar="N", help="how many journeys may run at the same time; proved with N smoke runs at once")
+    mark.add_argument("--verify-quick", help="every check of the verify command except the journeys, for the rounds before the last check")
+    mark.add_argument("--verify-budget", type=int, metavar="SECONDS", help=f"the longest the verify command may take (default: {VERIFY_BUDGET})")
     mark.set_defaults(run=cmd_mark)
     sub.add_parser("status", parents=[common], help="exit 0 only if the project is scaffolded").set_defaults(run=cmd_status)
 

@@ -12,7 +12,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git on the machine and in the project's CI. The boundary checker is built in the project's own toolchain."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.4.1"
+  version: "0.5.0"
 ---
 
 # Scaffold
@@ -159,6 +159,7 @@ Read references/verification-catalog.md.
 Let the risks and edge cases found in discovery drive the choices: each one should be caught by a named technique or be an explicit open item.
 Write `docs/verification.md` from assets/verification.md with a disposition for every technique in the catalog.
 Wire every adopted technique into one verify command, for example `make verify`.
+In a project with a product driver, also wire a quick command: the same checks without the journeys.
 Exclude `.orchestrate/` and `.claude/` from every linter, formatter, and test runner the command invokes; the skills keep working state there, and it is not the project's code.
 That command must include the boundary checker, its self-test, the invariants check when the contract has invariants, the `smoke` journey and every built journey of the product driver, and `python3 .orchestrate/scaffold.py check`.
 Run the boundary checker before the linter and the type checker: when an import is forbidden, its message names the rule, the sanctioned route, and the decision, and a formatting or type error reported first would hide that.
@@ -192,6 +193,8 @@ python3 .orchestrate/scaffold.py mark --mode <greenfield|brownfield> \
   --boundaries-self-test "<self-test command>" \
   --driver "<product driver command>"          # or --no-driver "<reason>"; add --invariants "<command>" when the contract has invariants
 ```
+
+Add `--verify-quick "<command>"` when the project has a quick command, `--driver-parallel <N>` when the driver isolates each run, and `--verify-budget <seconds>` when 300 seconds is not the right limit.
 
 The tool validates every artifact, runs the commands, confirms the driver lists `smoke` and every built journey and no planned one, runs `smoke`, and writes `.orchestrate/scaffold.json` only if all of that passes.
 The marker records a hash of the installed tool, so `status` reports a copy that was modified afterward.

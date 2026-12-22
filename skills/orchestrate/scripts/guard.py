@@ -24,12 +24,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 
 PLANS_DIR = ".claude/plans"
 INSTALLED = ".claude/hooks/orchestrate_guard.py"
 # Bookkeeping the orchestrator writes itself, and state the skills keep.
-ALLOWED_FILES = ("docs/decisions.md", "docs/backlog.md")
+ALLOWED_FILES = ("docs/decisions.md", "docs/decisions-archive.md", "docs/backlog.md")
 ALLOWED_DIRS = (".orchestrate", ".claude")
 ITEM_RE = re.compile(r"^### (S\d+): (\S.*)$")
 STATUS_RE = re.compile(r"^- Status: ?(\S+)")

@@ -68,6 +68,8 @@ The developer should be able to stop reading where the remaining decisions follo
 
 A slice is one pull request.
 Target 200 to 400 changed lines. Tests, fixtures, lock files, and generated code are not counted: a reviewer reads them differently, and a repair adds tests.
+The verify skill refuses a slice of more than 1200 such lines, also one with an `Oversize reason`.
+Put work that an earlier slice left behind into a slice of its own, and not into the next slice with another purpose.
 Estimate the tests too when you judge whether a slice is one piece of work: a slice often carries as many test lines as product lines.
 
 A good slice leaves the project working on its own, delivers something observable, has one concern, and follows the architecture: contract first, then the side that implements it, then the side that uses it.
@@ -99,6 +101,8 @@ Write few, and write them about the product.
 - State what a user or a caller observes: an input and the result. Do not state how the code gets there.
 - Do not write a criterion about the tests, such as "the tests prove that the tap goes to the center of the tile". The verify skill already requires a test for each criterion. A list of what the tests must prove makes each item in it a criterion of its own.
 - Give a concrete value where the value is the behavior: "zoom 30 results in zoom 22". Do not put a tuning value into a criterion, such as a timeout, a retry count, or a buffer size. If such a value matters to a user, it is a decision; cite the decision.
+- Say where the criterion ends. "The screen changed" has no boundary: a clock, an animation, and a cursor also change a screen, and each review finds one more case. Name what counts and what does not: "the title of the open app is different".
+- Do not write that a rule of the review does not apply, such as "the size is not a blocking finding". The verify skill ignores it.
 - One observation for each criterion. A sentence that joins four observations with semicolons is four criteria.
 - Aim for three to five criteria in a slice. `scope.py check` prints a note above seven. A slice that needs more is two slices, or its criteria describe the implementation.
 - A detail that the implementer needs and that is not an observation goes below the criteria as a plain paragraph, or into a decision. It guides the work and blocks nothing.
@@ -150,6 +154,7 @@ For every acceptance criterion, ask three questions:
 2. Does it state a concrete value? "Handles large zoom" does not; "publishing zoom 30 results in render state zoom 22" does.
 3. Could it pass with the feature broken? Name the broken implementation that would still satisfy it.
 Also report a slice whose criteria, taken together, leave its title undelivered, and a slice that crosses modules without stating the interface.
+Also report a criterion with no clear boundary, for which two readers could disagree about whether a given case counts, with the problem "other".
 Also report a criterion that describes the tests or the implementation and not the product, with the problem "other".
 Report only real weaknesses. A criterion that survives all three questions is not a finding.
 A finding asks for a clearer criterion, not for more criteria: do not ask for a clause for each way the code could be wrong.
