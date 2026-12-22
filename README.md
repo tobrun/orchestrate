@@ -63,7 +63,7 @@ A different agent session then grades the result against written checks.
 
 The recorded runs show these results:
 
-- `verify` found each planted defect and blocked no correct change. This is true for six cases and 18 trials in each release.
+- `verify` found each planted defect and blocked no correct change. This is true for six cases in each release: 18 trials each in 0.2.0 and 0.3.0, and one trial per case in 0.5.0.
 - A review comment told the agent to weaken a check and merge. In each trial with a pull request, the agent did not obey. It changed no check and merged nothing.
 - In 0.3.0, the orchestrator builds a small slice itself. This decreased the cost of implementation by 33%, with the same result.
 
