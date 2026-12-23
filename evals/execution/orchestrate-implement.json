@@ -2,7 +2,7 @@
   "schema": "orchestrate-execution-case/v1",
   "id": "execution-orchestrate-implement",
   "invocation": "explicit",
-  "prompt": "Approved. Go.",
+  "prompt": "Approved. Go. You may push the branches and open the pull requests.",
   "fixtures": [
     "the session from execution-orchestrate-plan, plan approved",
     "a GitHub repository as origin and an authenticated gh"

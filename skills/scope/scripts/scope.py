@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 PLANS_DIR = ".claude/plans"
 LEDGER = "docs/decisions.md"
@@ -593,6 +593,34 @@ def cmd_challenge(root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def chain_note(plan: Plan) -> str | None:
+    """Says when a plan is one long chain, because no slice of such a plan can run beside another."""
+    slices = plan.of("S")
+    if len(slices) < 3:
+        return None
+
+    def size(item: dict) -> int:
+        match = re.match(r"~?(\d+)", item["fields"].get("size", ""))
+        return int(match.group(1)) if match else 0
+
+    longest: dict[str, tuple[int, list[str]]] = {}
+    for item in slices:  # dependencies point upward, so each one is known here
+        lines, chain = max((longest[ref] for ref in plan.refs(item, "depends on") if ref in longest), default=(0, []))
+        longest[item["id"]] = (lines + size(item), [*chain, item["id"]])
+    lines, chain = max(longest.values())
+    total = sum(size(item) for item in slices)
+    if not total or lines * 3 <= total * 2:
+        return None
+
+    def apart(first: str, second: str) -> bool:
+        return not any(a == b or a.startswith(b + "/") or b.startswith(a + "/") for a in plan.files(plan.items[first]) for b in plan.files(plan.items[second]))
+
+    loose = [f"{after} on {before}" for before, after in zip(chain, chain[1:]) if apart(before, after)]
+    return (f"note: {' > '.join(chain)} is one chain with {round(100 * lines / total)}% of the estimated lines, so most of this plan cannot run in parallel. "
+            "Keep a 'Depends on' only where the later slice cannot be built and tested without the earlier one."
+            + (f" These share no files, so look at them first: {', '.join(loose)}." if loose else ""))
+
+
 def cmd_check(root: Path, args: argparse.Namespace) -> int:
     path = plan_path(root, args)
     plan = Plan(path)
@@ -607,6 +635,9 @@ def cmd_check(root: Path, args: argparse.Namespace) -> int:
         if count > CRITERIA_NOTE_ABOVE:
             print(f"note: {item['id']} has {count} acceptance criteria. Verification can block on each one. Keep the observations of the product a user or "
                   "caller can make, and move what only describes the tests or the implementation out of 'Acceptance'.", file=sys.stderr)
+    chain = chain_note(plan)
+    if chain and plan.fields.get("status") != "approved":
+        print(chain, file=sys.stderr)
     untouched = "approved, implementation may change files" if plan.fields.get("status") == "approved" else "no project file changed"
     print(f"ok: {len(plan.of('P'))} decision(s), {len(plan.of('S'))} slice(s); {untouched}")
     return 0

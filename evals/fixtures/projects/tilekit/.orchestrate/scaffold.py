@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 LEDGER = "docs/decisions.md"
 ARCHIVE = "docs/decisions-archive.md"

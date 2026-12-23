@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, a project set up by the scaffold skill, and the scope, verify, and publish skills from the same package. Works best in a harness that can run subagents in the background."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # Orchestrate
@@ -90,6 +90,7 @@ Use `--plan <slug>` when the current plan is not the one the developer means.
 Read references/backlog.md.
 On the branch of the first slice, record every decision the plan marks `Ledger: yes` in `docs/decisions.md`, with `Decided by` as the plan states it, and write each new id into the plan's `Ledger` field, for example `- Ledger: D-0012`.
 No slice starts while a decision is still marked `yes`.
+Commit the entries alone, as the first commit of that branch. Every slice that depends on no other slice starts its branch from this commit and is verified against it, so each one has the decisions.
 
 ### 3. Implement slice by slice
 
@@ -101,14 +102,16 @@ For each slice, in dependency order:
 3. Build it from the task statement. Direct: write the tests that fail without the change, make the change, and run the check command that `slice` printed. Delegated: brief an implementation subagent and start it in the background, in an isolated worktree when the harness offers one. A subagent you wait on in the foreground leaves you unable to speak to the developer, which defeats your second job; the same holds when the verify skill starts its reviewers.
 4. While a subagent works, do the second job: read references/engagement.md and, in the same turn that started the subagent, bring the developer one item worth inspecting, with the code and a question or a named thing to check.
 5. When the slice is built, check the size with `TOOL size`. Tests are not counted. Over budget means split, not justify. The verify skill does not start above 1200 lines, and a sentence in the task statement cannot change that. Log what a subagent said slowed it down with `TOOL log --kind friction`.
-6. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice. Change nothing else after the implementer's last check: the verification reuses its result only for the same code.
+6. Run `TOOL backlog-sync` so the findings deferred so far ship with this slice. When the project lints or formats Markdown, run that one command on `docs/backlog.md` now: a note that breaks it fails the whole round. Change nothing else after the implementer's last check: the verification reuses its result only for the same code.
 7. Invoke the verify skill with the slice's task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and invoke the verify skill again; it checks the repair and does not search the whole slice again. `TOOL status` counts the failed verifications. After two in a row its next action is `decide`: stop, and bring the open findings to the developer; references/slicing.md gives their choices and the one case that gets a third repair. When the same criterion or decision blocked both times, `decide` names it: the rule has no clear boundary, so take it to the scope skill before anyone repairs again. Do not add reviewers that the verify skill did not require. On `incomplete`, close the gap.
 8. `TOOL slice S1 verified`, then invoke the publish skill, then `TOOL slice S1 published`. Both commands refuse without a matching result from the skill.
 
 `TOOL status` also shows, for each slice in progress, who implements it and the minutes since it started.
 Use those numbers to pace the work and to tell the developer what a slice has cost so far.
 
-Independent slices may run in parallel in separate worktrees, when their `Files` do not overlap; the tool checks.
+Run independent slices in parallel. When `TOOL status` prints a `parallel:` line, start every slice it names in the same turn, each with its own background subagent and its own worktree. Do this again each time a slice is verified, because that can free others.
+Run `TOOL`, the verify skill, and the publish skill for such a slice from its worktree. They read the plan from the main worktree, and the code and the verdict from their own.
+Do not wait for one slice to be verified before you start the review of another.
 A slice that builds on an unmerged one is stacked on its branch.
 When a slice merges, `TOOL slice S1 merged` lists every other open slice whose verdict now describes a stale base; verify each again before it is published or merged.
 

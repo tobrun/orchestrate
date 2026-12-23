@@ -750,6 +750,20 @@ class WorktreeHistoryTest(VerifyCase):
         event = json.loads((self.project / ".orchestrate" / "history" / "events.jsonl").read_text().splitlines()[-1])
         self.assertEqual((event["event"], event["task_source"]), ("verify-report", ".orchestrate/work/toolbar/S1-task.md"))
 
+    def test_worktrees_share_the_product_unless_the_driver_isolates_its_runs(self) -> None:
+        tree = Path(self._tmp.name + "-tree")
+        self.git("worktree", "add", "-q", "--detach", str(tree))
+        self.addCleanup(shutil.rmtree, tree, True)
+        marker = tree / ".orchestrate" / "scaffold.json"
+        data = json.loads(marker.read_text())
+        place = lambda: verify.product_lock(tree.resolve()).path.parent.parent.parent
+        for commands, parallel, home in (({"driver": "true"}, None, self.project), ({"driver": "true"}, 3, tree), ({}, None, tree)):
+            data["commands"].pop("driver", None)
+            data["commands"].update(commands)
+            data["driver_parallel"] = parallel
+            marker.write_text(json.dumps(data))
+            self.assertEqual(place(), home.resolve(), (commands, parallel))
+
     def test_every_tool_finds_the_same_place(self) -> None:
         import inspect
         for name in ("orchestrate", "publish", "scope", "retro"):

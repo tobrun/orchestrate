@@ -77,12 +77,20 @@ A good slice leaves the project working on its own, delivers something observabl
 | Field | Values |
 |---|---|
 | Status | `planned` in a new plan; the orchestrate skill moves it on |
-| Depends on | Earlier slices that must exist first, or `none` |
+| Depends on | Earlier slices without which this one cannot be built and tested, or `none`. Not the order you would like: a slice that waits for nothing runs at the same time as the others |
 | Decisions | The decisions this slice implements, or `none` |
 | Size | Estimated changed lines outside tests and fixtures, for example `~250` |
 | Reversibility | `two-way` when reverting the pull request restores the previous state, `one-way` when something cannot be put back once it merged and ran |
 | Features | Only in a project with `docs/features.md`: the features from that map this slice changes, by name, or `none`. A slice that builds a `planned` feature adds its journey to the driver and sets the feature to `built`. |
 | Oversize reason | Only for a slice above 400 lines that cannot be split without leaving the project broken in between |
+
+The longest chain of `Depends on` sets the shortest time in which the plan can finish. Cut the slices so that the chain is short:
+
+- Put the shared interface into the first slice. The side that implements it and the side that uses it then depend on that slice, and not on each other.
+- Do not let two slices that could run together edit the same file. Give the shared edit, such as the registration of new modules, to the slice they both depend on.
+- Do not invent independence. When a slice needs the behavior of another one for its tests, it depends on it.
+
+`scope.py check` prints a note when one chain holds more than two thirds of the work.
 
 Each slice also states:
 

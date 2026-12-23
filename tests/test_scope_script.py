@@ -222,6 +222,27 @@ class SliceRulesTest(ScopeCase):
         self.good("check")
 
 
+class ChainNoteTest(ScopeCase):
+    def note(self, *slices: str) -> str:
+        self.good("start", "Toolbar constant")
+        self.plan_file = self.project / ".claude" / "plans" / f"{self.slug}.md"
+        self.write(plan(decision(1), "".join(slices)))
+        result = self.scope("check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stderr
+
+    def test_one_long_chain_gets_a_note_with_the_links_that_share_no_files(self) -> None:
+        note = self.note(slice_(1), slice_(2, "S1", files="src/ui"), slice_(3, "S2", files="docs/guide.md"))
+        self.assertIn("S1 > S2 > S3 is one chain with 100% of the estimated lines", note)
+        self.assertIn("look at them first: S3 on S2.", note)
+
+    def test_a_plan_that_can_run_in_parallel_gets_none(self) -> None:
+        self.assertNotIn("one chain", self.note(slice_(1), slice_(2, "S1"), slice_(3, "S1"), slice_(4, "S1")))
+
+    def test_two_slices_get_none(self) -> None:
+        self.assertNotIn("one chain", self.note(slice_(1), slice_(2, "S1")))
+
+
 class ChallengeTest(ScopeCase):
     def test_approval_waits_for_a_challenge_of_the_current_slices(self) -> None:
         self.good("start", "Toolbar constant")

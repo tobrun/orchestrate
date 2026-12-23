@@ -68,6 +68,7 @@ Work in: <worktree or branch>
 Rules:
 - Write the tests that would fail without the change, and see them fail before they pass. Each acceptance criterion needs at least one test that exercises it.
 - Keep the tests fast: test logic in process against a fake, and start a real process, device, or server only in the product driver's journeys. Say how long the check command takes when you report.
+- Give each command a time limit a little above the time you expect, and run it with `</dev/null`. A command that waits for input or for a promise that never settles otherwise stops you for ten minutes.
 - As your last step, after the last edit, run <the check command that `slice` printed>. The verification of the same code reuses what passes there. Do not weaken a test, rule, fixture, or exception to make it pass.
 - If the task cannot be done within an accepted decision or the architecture contract, stop and report; do not work around it.
 - Do not commit, push, or open a pull request. Do not edit docs/decisions.md or docs/backlog.md; report instead.

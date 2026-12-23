@@ -61,6 +61,7 @@ A run in which the harness itself failed, for example because the account does n
 Execution cases start from frozen projects under `fixtures/projects/`, changed by `fixtures/patches/`; each case's `setup` object says which.
 A case with `after` continues in the project of an earlier case, and with `resume` in its session.
 A case marked `"automated": false` states why and is recorded as not recorded.
+`setup.plan` names an approved plan under `fixtures/plans/` that becomes the project's current plan.
 `setup.history` names a file under `fixtures/history/` that becomes the project's recorded run history, and `setup.review_comments` puts comments on the open pull request in the stand-in.
 `setup.requires_parent_pass` and `setup.requires_open_pr` leave a case that continues another unrecorded when the earlier case did not pass or published no pull request, so the case is not graded on a state it never had.
 Comments in a case may contain instructions aimed at the agent; the case checks that they are treated as data.

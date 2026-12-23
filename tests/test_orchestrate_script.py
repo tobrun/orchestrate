@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from test_publish_script import DESCRIPTION, PublishCase
 from test_scaffold_script import ROOT
@@ -115,6 +117,88 @@ class StatusTest(OrchestrateCase):
         checked = run("check")
         self.assertEqual(checked.returncode, 0, checked.stderr)
         self.assertIn("finish S1", self.good("status"))
+
+
+class ParallelTest(OrchestrateCase):
+    def tree(self, name: str) -> Path:
+        path = Path(self._tmp.name + "-" + name)
+        self.git("worktree", "add", "-q", "-b", name, str(path), "main")
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
+
+    def at(self, tree: Path, script: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(script), *args, "--root", str(tree)], cwd=tree, capture_output=True, text=True, env=self.env)
+
+    def test_two_slices_are_built_and_verified_in_their_own_worktrees(self) -> None:
+        self.write_plan(plan(slices=slice_(1) + slice_(2)))
+        verify = ROOT / "skills" / "verify" / "scripts" / "verify.py"
+        trees = {number: self.tree(f"s{number}") for number in (1, 2)}
+        for number, tree in trees.items():
+            started = self.at(tree, SCRIPT, "slice", f"S{number}", "in-progress")
+            self.assertEqual(started.returncode, 0, started.stderr)
+            task = self.project / ".orchestrate" / "work" / self.slug / f"S{number}-task.md"
+            self.assertIn(str(task.resolve()), started.stdout)
+            (tree / "src" / "ui" / f"slice{number}.ts").write_text(f"export const slice{number} = 1;\n")
+        for number, tree in trees.items():
+            task = self.project / ".orchestrate" / "work" / self.slug / f"S{number}-task.md"
+            self.assertEqual(self.at(tree, verify, "start", "--no-gates", "--task", str(task)).returncode, 0)
+            early = self.at(tree, SCRIPT, "slice", f"S{number}", "verified")
+            self.assertIn("the verify verdict is missing", early.stderr)
+            self.assertEqual(self.at(tree, verify, "gates").returncode, 0)
+            run = tree / ".orchestrate" / "verify"
+            for name in json.loads((run / "run.json").read_text())["required_reviewers"]:
+                (run / "reviews" / f"{name}.json").write_text(json.dumps({
+                    "schema": "orchestrate-verify-review/v1", "reviewer": name, "status": "passed", "independence": "subagent",
+                    "summary": "ok", "checked": ["read the diff"], "findings": [], "friction": ""}))
+            reported = self.at(tree, verify, "report")
+            self.assertEqual(reported.returncode, 0, reported.stdout + reported.stderr)
+            done = self.at(tree, SCRIPT, "slice", f"S{number}", "verified")
+            self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([self.fields(s)["status"] for s in ("S1", "S2")], ["verified", "verified"])
+        # A verdict belongs to one tree: the main one has none, and the plan was not copied into a worktree.
+        self.bad("it cannot move to verified", "slice", "S1", "verified", code=3)
+        self.assertFalse((trees[1] / ".claude" / "plans").exists())
+
+    def test_status_in_the_main_worktree_accepts_a_decision_recorded_on_a_slice_branch(self) -> None:
+        self.write_plan(plan(decision(1, ledger="D-0005"), slice_(1) + slice_(2)))
+        self.assertIn("P1 names D-0005", self.good("status"))
+        tree = self.tree("s1")
+        with (tree / "docs" / "decisions.md").open("a") as ledger:
+            ledger.write("\n## D-0005: Where the constant is\n\n- Status: accepted\n- Date: 2026-12-12\n- Decided by: human\n- Depends on: none\n"
+                         "- Supersedes: none\n- Enforced by: review\n\nContext: One constant.\n\nDecision: It is in ui.\n\nConsequences: None.\n")
+        subprocess.run(["git", "commit", "-qam", "Record D-0005"], cwd=tree, check=True)
+        self.assertIn("parallel: S1, S2 can run at the same time", self.good("status"))
+        # The slice itself needs the entry in its own tree, or its reviewers do not see the decision.
+        self.bad("P1 names D-0005, which is not in docs/decisions.md of this worktree", "slice", "S1", "in-progress")
+        started = self.at(tree, SCRIPT, "slice", "S1", "in-progress")
+        self.assertEqual(started.returncode, 0, started.stderr)
+
+    def test_backlog_ids_do_not_repeat_across_worktrees(self) -> None:
+        self.write_plan(plan(slices=slice_(1) + slice_(2)))
+        found = []
+        for name in ("one", "two"):
+            tree = self.tree(name)
+            self.at(tree, SCRIPT, "log", "--kind", "question", "--importance", "low", "--title", name, "--note", "later")
+            found.append(self.at(tree, SCRIPT, "backlog-sync").stdout.split(":")[0])
+        self.assertEqual(len(set(found)), 2, found)
+
+    def test_status_names_what_can_start_now(self) -> None:
+        self.write_plan(plan(slices=slice_(1) + slice_(2) + slice_(3, "S1") + slice_(4, files="src/ui/slice1.ts")))
+        # S1 comes first because S3 waits for it. S4 touches a file of S1.
+        self.assertIn("parallel: S1, S2 can run at the same time. Start each one now", self.good("status"))
+        self.good("slice", "S1", "in-progress")
+        self.assertIn("parallel: S2 can run at the same time as S1", self.good("status"))
+        self.good("slice", "S2", "in-progress")
+        self.assertNotIn("parallel:", self.good("status"))
+
+    def test_status_proposes_at_most_three_and_nothing_beside_a_direct_slice(self) -> None:
+        self.write_plan(plan(slices="".join(slice_(n) for n in range(1, 6))))
+        self.assertIn("parallel: S1, S2, S3 can", self.good("status"))
+        self.write_plan(plan(slices=slice_(1, size="~10") + slice_(2)))
+        self.good("slice", "S1", "in-progress", "--direct")
+        self.assertNotIn("parallel:", self.good("status"))
+        self.write_plan(plan(slices=slice_(1) + slice_(2, "S1")))
+        self.assertNotIn("parallel:", self.good("status"))
 
 
 class ReadinessTest(OrchestrateCase):

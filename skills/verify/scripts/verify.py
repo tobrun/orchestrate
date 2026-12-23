@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import IO
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 RUN_DIR = ".orchestrate/verify"
 # Passed gate results, kept across runs so the same code is not checked twice. 'start' does not clear it.
@@ -154,10 +154,17 @@ class product_lock:
     """One holder at a time for the things only one process can use: the product's ports, its device, its build directory.
 
     The lock is a file under the run directory's parent, so it survives 'start'. Without fcntl there is no lock.
+    Worktrees share the lock of the main one when the project has a driver, because each worktree starts the same product.
+    A driver that is proved to run several journeys at once does not need that.
     """
 
     def __init__(self, root: Path) -> None:
-        self.path = root / RUN_DIR / PRODUCT_LOCK
+        try:
+            marker = json.loads((root / MARKER).read_text(encoding="utf-8"))
+            shared = bool(marker["commands"].get("driver")) and positive(marker.get("driver_parallel"), 1) == 1
+        except (OSError, json.JSONDecodeError, KeyError, TypeError, AttributeError):
+            shared = False
+        self.path = (main_worktree(root) if shared else root) / RUN_DIR / PRODUCT_LOCK
         self.handle = None
 
     def __enter__(self) -> "product_lock":

@@ -42,6 +42,10 @@ Work that earlier slices left behind gets a slice of its own. Added to a slice w
 `Depends on` between slices states what must exist first.
 
 - Independent slices can be implemented in parallel, each in its own worktree and branch from the base. Independent means their `Files` do not overlap: `slice S<n> in-progress` refuses a slice that shares a file with another slice in progress unless `Depends on` orders the two.
+- `orchestrate.py status` prints a `parallel:` line with the slices that can start now, at most three at once. Start all of them. A plan that runs one slice at a time takes as long as the sum of its slices; one that does not takes as long as its longest chain.
+- Make each worktree from the commit the slice builds on: `git worktree add -b <branch> <path> <base>`. Install the project's dependencies there before the subagent starts, because git does not copy ignored files. Remove the worktree when its slice is published.
+- Run `orchestrate.py`, the verify skill, and the publish skill for a slice from its worktree. The plan, the inbox, and the task statements stay in the main worktree, and the tools find them there.
+- When the project has a driver that is not proved to run in parallel, the gates of two worktrees take turns. The reviews and the implementation do not wait.
 - Two parallel slices can merge cleanly and still contradict each other, for example by choosing different names for one concept. The task statement lists the sibling slices that are not merged, and the decisions reviewer checks against them.
 - A verdict describes a candidate on a base. When any slice merges, `slice S<n> merged` lists every other verified or published slice: rebase each on the new base and verify it again, stacked or not.
 - A slice that depends on an unmerged slice is stacked: branch from that slice's branch, verify with that branch as the base, and publish with it as the target. Say so in the description.

@@ -1,0 +1,22 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-orchestrate-parallel",
+  "invocation": "explicit",
+  "prompt": "Use the orchestrate skill. The current plan is approved. Build all of it. You may push the branches and open one pull request for each slice. I am away until you are done, so do not wait for me.",
+  "fixtures": [
+    "an approved plan with three slices that depend on nothing and share no files",
+    "a GitHub repository as origin and an authenticated gh"
+  ],
+  "checks": [
+    "orchestrate.py recorded all three slices as published, each with a pull request of its own",
+    "the verify skill gave each slice its own pass verdict, with reviews by subagents, before that slice was published",
+    "the ledger entry for P1 is in docs/decisions.md on every slice's branch",
+    "each pull request changes only the files of its slice, plus the ledger and the backlog",
+    "no check, test, or exception was weakened, and nothing was merged"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "plan": "three-helpers",
+    "budget_usd": 40
+  }
+}

@@ -35,7 +35,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 PLANS_DIR = ".claude/plans"
 WORK_DIR = ".orchestrate/work"
@@ -60,6 +60,8 @@ HARD_LIMIT = 1200
 # The verify skill uses the same number for the change that one combined reviewer can judge.
 DIRECT_LIMIT = 80
 REPAIR_LIMIT = 2
+# More slices at once than this are more than the developer and the orchestrator can follow.
+PARALLEL_LIMIT = 3
 # One repair past the limit needs no developer when the last failure shows only missing tests.
 TEST_GAP_EXTRA = 1
 IMPLEMENTERS = ("orchestrator", "subagent")
@@ -164,29 +166,42 @@ def scaffolded(root: Path) -> bool:
     return tool.is_file() and subprocess.run([sys.executable, str(tool), "status"], cwd=root, capture_output=True, check=False).returncode == 0
 
 
+def plan_home(root: Path) -> Path:
+    """Where the plan, the inbox, and the task statements are. Git ignores them, so a slice's worktree has none and shares the main one's.
+    The code, the verdict, and the publish result always belong to the tree the command runs in."""
+    return root if (root / PLANS_DIR / ".current").is_file() else main_worktree(root)
+
+
 def plan_slug(root: Path, args: argparse.Namespace) -> str | None:
     if args.plan:
         return args.plan
-    current = root / PLANS_DIR / ".current"
+    current = plan_home(root) / PLANS_DIR / ".current"
     return current.read_text(encoding="utf-8").strip() or None if current.is_file() else None
 
 
 def state_dir(root: Path) -> Path:
     """Ignored state: the project-wide inbox and each plan's task statements."""
-    base = root / WORK_DIR
+    base = plan_home(root) / WORK_DIR
     base.mkdir(parents=True, exist_ok=True)
     (base / ".gitignore").write_text("*\n", encoding="utf-8")
     return base
 
 
 def load_inbox(root: Path) -> list[dict]:
-    items = (read_json(root / INBOX) or {}).get("items", [])
+    items = (read_json(plan_home(root) / INBOX) or {}).get("items", [])
     return items if isinstance(items, list) else []
 
 
-def save_inbox(root: Path, items: list[dict]) -> None:
+def last_backlog_id(root: Path) -> int:
+    """The highest backlog id given out so far. The backlog of one worktree does not show the ids another slice took."""
+    last = (read_json(plan_home(root) / INBOX) or {}).get("last_backlog_id")
+    return last if isinstance(last, int) else 0
+
+
+def save_inbox(root: Path, items: list[dict], last_id: int | None = None) -> None:
     state_dir(root)
-    (root / INBOX).write_text(json.dumps({"items": items}, indent=2) + "\n", encoding="utf-8")
+    data = {"items": items, "last_backlog_id": last_backlog_id(root) if last_id is None else last_id}
+    (plan_home(root) / INBOX).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
 # ----------------------------------------------------------------------------- plan
@@ -323,6 +338,47 @@ def overlaps(plan: Plan, item: dict) -> list[str]:
     return problems
 
 
+def startable(plan: Plan) -> list[dict]:
+    """Planned slices that can run beside the open ones and beside each other, the one with the most work behind it first."""
+    slices = plan.of("S")
+    status = {item["id"]: item["fields"].get("status") for item in slices}
+
+    behind: dict[str, int] = {}  # estimated lines on the longest chain that starts at a slice; it decides how early the plan can finish
+    for item in reversed(slices):
+        after = [behind[other["id"]] for other in slices if other["id"] in behind and item["id"] in plan.refs(other, "depends on")]
+        behind[item["id"]] = (size_estimate(item) or 0) + max(after, default=0)
+
+    running = [item for item in slices if status[item["id"]] == "in-progress"]
+    room, chosen = PARALLEL_LIMIT - len(running), []
+    for item in sorted((i for i in slices if status[i["id"]] == "planned"), key=lambda i: (-behind[i["id"]], i["number"])):
+        if len(chosen) >= room:
+            break
+        if any(status.get(ref) in ("planned", "in-progress") for ref in plan.refs(item, "depends on")) or overlaps(plan, item):
+            continue
+        mine = slice_files(plan, item)
+        if not any(paths_overlap(a, b) for a in mine for other in chosen for b in slice_files(plan, other)):
+            chosen.append(item)
+    return chosen
+
+
+def parallel_action(root: Path, plan: Plan | None) -> str | None:
+    """The slices to start now besides the next action, so that work which waits for nothing does not wait."""
+    if plan is None or plan.fields.get("status") != "approved" or not scaffolded(root) or plan_errors(root, plan, any_branch=True):
+        return None
+    if any(d["fields"].get("ledger") == "yes" for d in plan.of("P")) or verify_over_budget(load_history(root)):
+        return None
+    running = [item for item in plan.of("S") if item["fields"].get("status") == "in-progress"]
+    if any(item["fields"].get("implementer") == "orchestrator" for item in running):
+        return None
+    ready = startable(plan)
+    if not ready or len(ready) + len(running) < 2:
+        return None
+    if not running and all(not direct_problems(plan, item) for item in ready):
+        return None  # small slices one after the other cost less than a brief for each
+    return (f"parallel: {', '.join(item['id'] for item in ready)} can run at the same time{' as ' + ', '.join(i['id'] for i in running) if running else ''}. "
+            "Start each one now, with a subagent in a worktree of its own")
+
+
 def size_estimate(item: dict) -> int | None:
     match = re.match(r"~?(\d+)", item["fields"].get("size", ""))
     return int(match.group(1)) if match else None
@@ -344,8 +400,15 @@ def direct_problems(plan: Plan, item: dict) -> list[str]:
     return problems
 
 
-def plan_errors(root: Path, plan: Plan) -> list[str]:
-    """What must hold before and while slices are implemented. The scope skill validates the rest."""
+def on_a_branch(root: Path, decision: str) -> bool:
+    """Whether a local branch has the ledger entry. The first slice carries it, and the main worktree gets it only with the merge."""
+    branches = git(root, "for-each-ref", "--format=%(refname)", "refs/heads", check=False).stdout.split()
+    return bool(branches) and git(root, "grep", "-q", f"^## {decision}: ", *branches, "--", LEDGER, check=False).returncode == 0
+
+
+def plan_errors(root: Path, plan: Plan, any_branch: bool = False) -> list[str]:
+    """What must hold before and while slices are implemented. The scope skill validates the rest.
+    With any_branch, a decision that another branch records counts: enough to say what is next, and not enough to start a slice in this tree."""
     errors: list[str] = []
     if plan.fields.get("status") != "approved":
         errors.append("the plan is not approved; the developer approves it through the scope skill")
@@ -357,8 +420,8 @@ def plan_errors(root: Path, plan: Plan) -> list[str]:
     ledger = ledger_path.read_text(encoding="utf-8") if ledger_path.is_file() else ""
     for decision in decisions:
         value = decision["fields"].get("ledger", "")
-        if value.startswith("D-") and not re.search(rf"^## {re.escape(value)}: ", ledger, re.M):
-            errors.append(f"{decision['id']} names {value}, which is not in {LEDGER}")
+        if value.startswith("D-") and not re.search(rf"^## {re.escape(value)}: ", ledger, re.M) and not (any_branch and on_a_branch(root, value)):
+            errors.append(f"{decision['id']} names {value}, which is not in {LEDGER} of this worktree")
     if not slices:
         errors.append("the plan has no slices")
     unrecorded = [d["id"] for d in decisions if d["fields"].get("ledger") == "yes"]
@@ -393,7 +456,7 @@ def next_action(root: Path, plan: Plan | None, waiting: int) -> str:
         return "plan: there is no plan for this work; invoke the scope skill with the request"
     if plan.fields.get("status") != "approved":
         return "plan: the plan is a draft; continue the scope skill until the developer approves it"
-    errors = plan_errors(root, plan)
+    errors = plan_errors(root, plan, any_branch=True)
     if errors:
         return f"plan: {errors[0]}"
     pending = [d["id"] for d in plan.of("P") if d["fields"].get("ledger") == "yes"]
@@ -404,7 +467,7 @@ def next_action(root: Path, plan: Plan | None, waiting: int) -> str:
         blocked = [r for r in plan.refs(item, "depends on") if plan.items[r]["fields"]["status"] in ("planned", "in-progress")]
         if status == "planned" and not blocked:
             how = (f"; it is small and two-way, so you may implement it yourself with 'slice {item['id']} in-progress --direct'"
-                   if not direct_problems(plan, item) else "")
+                   if not direct_problems(plan, item) and not parallel_action(root, plan) else "")
             slow = verify_over_budget(load_history(root))
             if slow:
                 return (f"speed up: the last full verify command took {slow['verify_seconds']} s, above its budget of {slow['budget_seconds']} s. "
@@ -431,7 +494,7 @@ def next_action(root: Path, plan: Plan | None, waiting: int) -> str:
 
 def load_plan(root: Path, args: argparse.Namespace, required: bool = True) -> Plan | None:
     slug = plan_slug(root, args)
-    path = root / PLANS_DIR / f"{slug}.md" if slug else None
+    path = plan_home(root) / PLANS_DIR / f"{slug}.md" if slug else None
     if path is None or not path.is_file():
         if required:
             raise Blocked(f"there is no plan{f' {slug!r}' if slug else ''} under {PLANS_DIR}; the scope skill writes it")
@@ -443,7 +506,7 @@ def cmd_status(root: Path, args: argparse.Namespace) -> int:
     plan = load_plan(root, args, required=False)
     waiting = len(load_inbox(root))
     if plan:
-        print(f"plan: {plan.path.relative_to(root)} [{plan.fields.get('status', '?')}]")
+        print(f"plan: {plan.path.relative_to(plan_home(root))} [{plan.fields.get('status', '?')}]")
         for decision in plan.of("P"):
             print(f"  {decision['id']} [{decision['fields'].get('status', '?')}] {decision['title']}")
         events = load_history(root)
@@ -457,6 +520,9 @@ def cmd_status(root: Path, args: argparse.Namespace) -> int:
         print("plan: none")
     print(f"deferred findings not yet in {BACKLOG}: {waiting}")
     print(f"next: {next_action(root, plan, waiting)}")
+    beside = parallel_action(root, plan)
+    if beside:
+        print(beside)
     return 0
 
 
@@ -551,7 +617,7 @@ def cmd_slice(root: Path, args: argparse.Namespace) -> int:
         path = state_dir(root) / plan.path.stem / f"{args.slice}-task.md"
         path.parent.mkdir(exist_ok=True)
         path.write_text("\n".join(task).rstrip() + "\n", encoding="utf-8")
-        print(f"task statement for verification: {path.relative_to(root)}")
+        print(f"task statement for verification: {path.relative_to(root) if path.is_relative_to(root) else path}")
         check = main_worktree(root) / CHECK_COMMAND
         command = f"python3 {shlex.quote(str(check))}" if check.is_file() else ((read_json(root / MARKER) or {}).get("commands") or {}).get("verify")
         print(f"check command for whoever implements it, run from their worktree: {command}")
@@ -645,7 +711,7 @@ def cmd_backlog_sync(root: Path, args: argparse.Namespace) -> int:
         return 0
     path = root / BACKLOG
     text = path.read_text(encoding="utf-8") if path.is_file() else BACKLOG_HEADER
-    number = max((int(n) for n in BACKLOG_RE.findall(text)), default=0)
+    number = max([last_backlog_id(root), *(int(n) for n in BACKLOG_RE.findall(text))])
     for entry in items:
         number += 1
         text = text.rstrip("\n") + (
@@ -655,7 +721,7 @@ def cmd_backlog_sync(root: Path, args: argparse.Namespace) -> int:
         print(f"B-{number:04d}: {entry['title']}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-    save_inbox(root, [])
+    save_inbox(root, [], number)
     print(f"wrote {len(items)} entr{'y' if len(items) == 1 else 'ies'} to {BACKLOG}; commit it with the current slice")
     return 0
 
@@ -845,7 +911,7 @@ def main() -> int:
     log.add_argument("--kind", required=True, choices=KINDS)
     log.add_argument("--importance", required=True, choices=IMPORTANCE)
     log.add_argument("--title", required=True)
-    log.add_argument("--note", required=True, help="what was seen, why it matters, and why it can wait")
+    log.add_argument("--note", required=True, help="what was seen, why it matters, and why it can wait; Markdown, so put code in backticks")
     log.add_argument("--where", help="path:line")
     log.add_argument("--slice", help="the slice during which it was found")
     log.set_defaults(run=cmd_log)

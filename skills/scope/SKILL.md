@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git. Uses the decision ledger when the project was set up by the scaffold skill. Works best in a harness that can run subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.5.0"
+  version: "0.6.0"
 ---
 
 # Scope
@@ -72,7 +72,7 @@ Fill in the rest of the file:
 
 - Goal: the outcome and how the developer will see it worked.
 - Decisions: every choice the work requires, ordered top-down so each depends only on those above it, each with your recommendation already selected and the rejected options folded into a collapsed block.
-- Slices: pull requests of at most 400 changed lines outside tests, each with the files it touches, three to five acceptance criteria as observations of the product with concrete values, the evidence its pull request will show, whether it can be undone, and how.
+- Slices: pull requests of at most 400 changed lines outside tests, each with the files it touches, three to five acceptance criteria as observations of the product with concrete values, the evidence its pull request will show, whether it can be undone, and how. Two slices depend on each other only when the later one cannot be built and tested without the earlier one, so that the rest can run in parallel.
 - Out of scope: what this deliberately does not do.
 
 Run `TOOL check` until only the challenge is missing, or until it passes for a plan that needs none.

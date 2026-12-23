@@ -415,9 +415,10 @@ class SeedTest(unittest.TestCase):
         self.assertIsNone(claude.failure({"type": "result", "subtype": "success", "num_turns": 1}))
 
     def test_case_setup_is_checked_before_a_run(self) -> None:
-        cases = {"a": {"setup": {"project": "tilekit", "history": "missing.jsonl", "review_comments": [{"author": "x"}]}}}
+        cases = {"a": {"setup": {"project": "tilekit", "history": "missing.jsonl", "plan": "missing", "review_comments": [{"author": "x"}]}}}
         problems = run_evals.case_problems(cases)
         self.assertIn("a: history fixture 'missing.jsonl' does not exist", problems)
+        self.assertIn("a: plan fixture 'missing' does not exist", problems)
         self.assertIn("a: 'review_comments' must be a list of objects with a body", problems)
 
     def test_a_judge_that_writes_broken_json_is_asked_once_more(self) -> None:
@@ -457,6 +458,16 @@ class SeedTest(unittest.TestCase):
             self.assertIn("did not complete", run_evals.blocked_by_parent({"after": "a"}, parent, None))
             state.write_text(json.dumps({"prs": {"42": {"title": "Zoom"}}}))
             self.assertIsNone(run_evals.blocked_by_parent({"after": "a", "requires_open_pr": True}, parent, context))
+
+    def test_an_approved_plan_becomes_the_current_one_and_every_slice_can_start(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            context = run_evals.materialize({"project": "tilekit"}, Path(tmp), install=False)
+            run_evals.seed({"plan": "three-helpers"}, context)
+            text = context["project"] / ".claude" / "plans" / "three-helpers.md"
+            text.write_text(text.read_text().replace("- Ledger: yes", "- Ledger: no"))
+            tool = run_evals.ROOT / "skills" / "orchestrate" / "scripts" / "orchestrate.py"
+            out = subprocess.run([sys.executable, str(tool), "status"], cwd=context["project"], capture_output=True, text=True).stdout
+            self.assertIn("parallel: S2, S1, S3 can run at the same time", out)
 
     def test_history_and_review_comments_reach_the_project_and_the_stand_in(self) -> None:
         fixture = sorted((run_evals.FIXTURES / "history").glob("*.jsonl"))[0].name

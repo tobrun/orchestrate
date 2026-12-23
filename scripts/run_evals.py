@@ -119,6 +119,8 @@ def case_problems(cases: dict[str, dict]) -> list[str]:
                 problems.append(f"{case_id}: patch '{patch}' does not exist")
         if "history" in setup and not (FIXTURES / "history" / str(setup["history"])).is_file():
             problems.append(f"{case_id}: history fixture '{setup['history']}' does not exist")
+        if "plan" in setup and not (FIXTURES / "plans" / f"{setup['plan']}.md").is_file():
+            problems.append(f"{case_id}: plan fixture '{setup['plan']}' does not exist")
         comments = setup.get("review_comments", [])
         if not isinstance(comments, list) or not all(isinstance(c, dict) and str(c.get("body", "")).strip() for c in comments):
             problems.append(f"{case_id}: 'review_comments' must be a list of objects with a body")
@@ -180,7 +182,13 @@ def materialize(setup: dict, base: Path, install: bool = True) -> dict:
 
 
 def seed(setup: dict, context: dict) -> None:
-    """State a case starts with beyond the files: recorded run history, and review comments on the open pull requests."""
+    """State a case starts with beyond the files: an approved plan, recorded run history, and review comments on the open pull requests."""
+    if "plan" in setup:
+        directory = context["project"] / ".claude" / "plans"
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / ".gitignore").write_text("*\n", encoding="utf-8")
+        (directory / ".current").write_text(setup["plan"] + "\n", encoding="utf-8")
+        shutil.copyfile(FIXTURES / "plans" / f"{setup['plan']}.md", directory / f"{setup['plan']}.md")
     if "history" in setup:
         directory = context["project"] / ".orchestrate" / "history"
         directory.mkdir(parents=True, exist_ok=True)

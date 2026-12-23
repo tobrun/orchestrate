@@ -8,6 +8,8 @@ B-0024 to B-0031 were added on 2026-12-12 from `[MARTIN]`, an Anthropic post on 
 B-0033 to B-0040 were added on 2026-12-15 from the run history of a first real plan, where reviews did not settle; they are in version 0.4.0.
 B-0041 to B-0049 were added on 2026-12-22 from the session record of a longer plan, where the time for each slice kept growing; they are in version 0.5.0.
 
+B-0050 to B-0053 were added on 2026-12-23 from the same session record and from trials with a plan of three independent slices; they are in version 0.6.0.
+
 Each entry states the gap as it exists in this repository, a proposal, and the talks that motivate it.
 Source keys such as `[TAN]` resolve in the Sources table at the end.
 Figures quoted from talks are the speakers' claims, taken from the knowledge base's summaries; only `[TAN]` was read as a full transcript.
@@ -68,6 +70,10 @@ Priority: P1 changes whether the system can be trusted or improved at all, P2 is
 | B-0047 | P2 | Run history survives a worktree | all tools | done |
 | B-0048 | P2 | A time limit for each review | verify | done, by instruction |
 | B-0049 | P2 | A rule that blocks twice goes back to scope | orchestrate, scope | done |
+| B-0050 | P1 | Slices run in parallel without a workaround | orchestrate, verify | done |
+| B-0051 | P2 | Plans are cut so that slices can run in parallel | scope | done |
+| B-0052 | P2 | Measure parallel work on a real plan | evals | open |
+| B-0053 | P3 | A command that waits stops a subagent for ten minutes | orchestrate | done, by instruction |
 
 ## B-0001: Keep run history instead of discarding it
 
@@ -767,6 +773,25 @@ Open:
 - Measure it: the next long plan should keep the time for each round level while the project grows.
 - The mapping from modules to journeys is written by hand. A journey that is missing from a module is found only by the full run.
 - The decisions extract chooses by citation, path, and id. Whether a reviewer misses a conflict that only a title hints at needs an execution case.
+
+## B-0050 to B-0053: work that could run at the same time
+
+- Status: B-0050, B-0051, and B-0053 are done in version 0.6.0; B-0052 is open
+- Evidence: the same session record as B-0041, a replay of its slice times, and four trials for each version of the case `orchestrate-parallel`
+
+What the evidence showed:
+
+- For 59 of the 68 hours in which an agent worked, only one agent worked.
+- `orchestrate.py status` named one next slice, and the plan was not visible in the worktree of a slice. In a trial with 0.5.0 the agent read the source of the tool and linked the plan into each worktree itself.
+- The first plan was one chain of 11 slices, so nothing could run in parallel. The second needed 59 hours one slice at a time. A replay with its own dependencies and files needs 49 hours, and its longest chain has 38.
+- In one trial with 0.5.0, a shell mistake made a command wait for input, and the subagent lost ten minutes.
+
+What changed:
+
+- B-0050: `orchestrate.py` finds the plan, the inbox, and the task statements in the main worktree. `status` prints the slices that can start now, at most three. Backlog ids do not repeat across worktrees. Worktrees take turns on the product unless its driver is proved to run in parallel.
+- B-0051: `scope.py check` prints a note when one chain holds more than two thirds of the work. The plan format says how to cut a short chain.
+- B-0052: with three trials each, the case took a median of 3.9 minutes, and 4.6 on 0.5.0. The ranges overlap, so this is not a proved improvement. The next plan in a real project should show how many hours have more than one agent.
+- B-0053: the implementation brief asks for a time limit on each command.
 
 ## Already aligned, no action
 
