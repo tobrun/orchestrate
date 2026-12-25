@@ -1,20 +1,20 @@
 <!-- orchestrate:scaffold:begin -->
 ## Project conventions
 
-This project is scaffolded under the orchestrate conventions; `python3 .orchestrate/scaffold.py status` confirms it.
+This project is scaffolded; `python3 .orchestrate/scaffold.py status` confirms it.
 
-Make every change to this project through the orchestrate skill when it is installed, a one-line fix included: it plans, verifies, and publishes the change.
+Make every change to this project through the orchestrate skill when it is installed, a one-line fix included.
 To plan without building, use the scope skill.
 
 Run `<verify command>` before proposing any change as complete.
 It must exit 0; a check that was skipped or could not run is a failure.
 
-Write everything a person reads in Simplified Technical English (ASD-STE100): short sentences, one idea in each, the active voice, and one word for one thing.
+Write everything a person reads in Simplified Technical English (ASD-STE100): short active sentences, one idea in each.
 Keep technical names, commands, code, and quoted output exactly as they are.
 
 Stop and ask instead of working around any of these:
 
-1. The task contradicts an accepted decision in `docs/decisions.md`, or needs a choice the ledger does not cover. Record or supersede the decision first (`python3 .orchestrate/scaffold.py next-id`, then `impact D-000N` for a change); never implement first and record afterwards.
+1. The task contradicts an accepted decision in `docs/decisions.md`, or needs a choice the ledger does not cover. Record or supersede the decision first (`python3 .orchestrate/scaffold.py impact D-000N` for a change).
 2. A check fails and the only way to green is to weaken it. Take the route the failure message names. Never add an exception, an ignore pattern, a suppression, or a skipped test, and never delete or loosen a test, fixture, or rule.
 3. The work rests on a decision marked `needs-review`, or on a topic `docs/discovery.md` lists as deferred.
 

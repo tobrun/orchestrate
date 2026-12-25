@@ -332,7 +332,9 @@ class Claude:
 
     def failure(self, event: dict) -> str | None:
         """Why the harness itself failed, as opposed to an agent that answered without a skill. None when it did not."""
-        if event.get("type") == "result" and event.get("is_error") and not int(event.get("num_turns") or 0):
+        # A call that the API refused, such as at a usage limit, still counts as one turn.
+        refused = event.get("terminal_reason") == "api_error" or not int(event.get("num_turns") or 0)
+        if event.get("type") == "result" and event.get("is_error") and refused:
             return str(event.get("result") or event.get("subtype") or "error")
         return None
 

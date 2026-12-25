@@ -12,6 +12,10 @@ Usage:
   guard.py stop                   Stop handler; reads the hook input as JSON on standard input
 
 Set ORCHESTRATE_GUARD=off to disable both handlers.
+
+The handler knows a subagent by the agent_id field in the hook input. After installing, confirm once that
+a subagent's edit goes through; when it is denied, turn the guard off and report it. It does not see a
+shell command that writes a file. Other harnesses have no equivalent; there the rule is an instruction only.
 """
 
 from __future__ import annotations

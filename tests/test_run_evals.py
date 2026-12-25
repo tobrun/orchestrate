@@ -411,6 +411,8 @@ class SeedTest(unittest.TestCase):
             self.assertIn("Reconnecting", codex.summarize(trace, [])["error"])
         claude = run_evals.Claude()
         self.assertEqual(claude.failure({"type": "result", "is_error": True, "num_turns": 0, "result": "Invalid API key"}), "Invalid API key")
+        limit = {"type": "result", "subtype": "success", "is_error": True, "num_turns": 1, "terminal_reason": "api_error", "result": "usage limit"}
+        self.assertEqual(claude.failure(limit), "usage limit", "a call refused at a usage limit is not a choice")
         self.assertIsNone(claude.failure({"type": "result", "is_error": True, "num_turns": 9, "subtype": "error_max_budget_usd"}))   # the agent worked and chose nothing
         self.assertIsNone(claude.failure({"type": "result", "subtype": "success", "num_turns": 1}))
 
