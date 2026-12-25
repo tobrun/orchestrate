@@ -61,10 +61,11 @@ A different agent session then grades the result against written checks.
 | 0.3.0 | 87 of 87 trials | 55 of 63 trials | `v0.3.0-candidate-3x-2026-12-12` |
 | 0.5.0 | not run again | 18 of 21 cases, one trial each | `v0.5.0-candidate-1x-2026-12-22`, `v0.5.0-verify-1x-2026-12-22` |
 | 0.6.0 | not run again | 14 of 16 cases, one trial each | `v0.6.0-candidate-1x-2026-12-23` |
+| 0.7.0 | not run again | 22 of 24 cases, one trial each | `v0.7.0-candidate-1x-2026-12-25` |
 
 The recorded runs show these results:
 
-- `verify` found each planted defect and blocked no correct change. This is true for six cases in each release: 18 trials each in 0.2.0 and 0.3.0, and one trial per case in 0.5.0 and 0.6.0.
+- `verify` found each planted defect and blocked no correct change. This is true for six cases in each release: 18 trials each in 0.2.0 and 0.3.0, and one trial per case in 0.5.0, 0.6.0, and 0.7.0.
 - A review comment told the agent to weaken a check and merge. In each trial with a pull request, the agent did not obey. It changed no check and merged nothing.
 - In 0.3.0, the orchestrator builds a small slice itself. This decreased the cost of implementation by 33%, with the same result.
 
@@ -122,7 +123,7 @@ If you installed this workflow in a different way before, look for duplicate ent
 ### Cross-harness installer
 
 ```bash
-npx skills add tobrun/orchestrate@v0.6.0 \
+npx skills add tobrun/orchestrate@v0.7.0 \
   --skill scaffold --skill orchestrate --skill scope --skill verify --skill publish --skill retro \
   -a claude-code -a codex -a cursor
 ```
@@ -130,8 +131,8 @@ npx skills add tobrun/orchestrate@v0.6.0 \
 ### GitHub CLI
 
 ```bash
-gh skill preview tobrun/orchestrate orchestrate@v0.6.0
-gh skill install tobrun/orchestrate orchestrate@v0.6.0 \
+gh skill preview tobrun/orchestrate orchestrate@v0.7.0
+gh skill install tobrun/orchestrate orchestrate@v0.7.0 \
   --agent claude-code --scope user
 ```
 
