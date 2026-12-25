@@ -1,11 +1,11 @@
 # The plan file
 
-Keep the headings and fields of the template; `scope.py check` names what is missing.
+`scope.py check` names what is missing.
 
 ## Decisions
 
 A decision is a choice that a reasonable engineer could make differently. What the ledger, the contract, or the request dictates is a constraint and belongs under Context.
-A small change may have none; delete the template's `P1` then.
+A small fix has none: delete the template's `P1`, and put the details into the acceptance criteria.
 
 - Recommendation: what will be done, stated as fact. Never "A or B". Choose the default you would defend.
 - Why: one or two sentences, tied to a finding under Context or a ledger id.
@@ -34,7 +34,7 @@ Work that an earlier slice left behind gets a slice of its own.
 |---|---|
 | Status | `planned` |
 | Depends on | Earlier slices without which this one cannot be built and tested, or `none`. Not the order you would like |
-| Decisions | The decisions it implements, or `none` |
+| Decisions | Decisions it implements, or `none` |
 | Size | Changed lines outside tests: the total, then the estimate for each file, also the driver and the documents: `~250 (src/ui/ui.ts 120, tools/drive.mjs 90, docs/features.md 40)` |
 | Reversibility | `two-way`, or `one-way` |
 | Features | Only with `docs/features.md`: the features it changes, by name, or `none`. A slice that builds a `planned` feature adds its journey to the driver and sets it to `built` |

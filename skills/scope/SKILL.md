@@ -57,7 +57,7 @@ Run `TOOL check` until it passes, or until only the challenge is missing.
 
 ### 4. Have the criteria challenged
 
-Do this when `TOOL check` asks for it; only the smallest plan needs none:
+Do this when `TOOL check` asks for it; only a small plan without decisions needs none:
 
 ```bash
 TOOL challenge     # writes the slices alone to .claude/plans/<slug>.slices.md and prints the hash and the result path

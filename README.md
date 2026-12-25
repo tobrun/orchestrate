@@ -61,7 +61,7 @@ A different agent session then grades the result against written checks.
 | 0.3.0 | 87 of 87 trials | 55 of 63 trials | `v0.3.0-candidate-3x-2026-12-12` |
 | 0.5.0 | not run again | 18 of 21 cases, one trial each | `v0.5.0-candidate-1x-2026-12-22`, `v0.5.0-verify-1x-2026-12-22` |
 | 0.6.0 | not run again | 14 of 16 cases, one trial each | `v0.6.0-candidate-1x-2026-12-23` |
-| 0.7.0 | not run again | 22 of 24 cases, one trial each | `v0.7.0-candidate-1x-2026-12-25` |
+| 0.7.0 | not run again | 22 of 24 cases, one trial each; one of the two was then corrected and passed 6 of 6 trials | `v0.7.0-candidate-1x-2026-12-25`, `v0.7.0-scope-read-only-6x-2026-12-25` |
 
 The recorded runs show these results:
 
