@@ -1,13 +1,12 @@
 # Slices and pull requests
 
-A slice is one pull request of 200 to 400 changed lines. `orchestrate.py size` does not count tests, fixtures, lock files, generated code, or `docs/backlog.md`.
+A slice is one pull request. Aim for 200 to 400 changed lines. `orchestrate.py size` does not count tests, fixtures, lock files, generated code, or `docs/backlog.md`.
 
-## When a slice is too large
+## When a slice grows larger
 
-Split it at a seam that can be verified alone, and have the scope skill revise the plan. Move the criteria unchanged where you can.
+The size is an aim, not a limit. Finish, verify, and publish the slice as it is. Do not stop, split it, reopen the plan, or ask the developer because of its size.
+When the developer asks for a split, have the scope skill revise the plan, and move the criteria unchanged where you can.
 Never split off a slice with only bookkeeping, and give work that earlier slices left behind a slice of its own.
-An oversize slice is allowed only when a split leaves the project broken in between, with the reason in its `Oversize reason` field.
-Above 1200 lines the verify skill does not start: split, or bring the size to the developer, whose words go to `--oversize`.
 Never write into a task statement that a rule of the review does not apply, and do not adjust acceptance criteria to fit what was built.
 
 ## Parallel and stacked slices

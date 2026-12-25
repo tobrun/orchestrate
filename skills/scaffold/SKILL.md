@@ -12,7 +12,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git on the machine and in the project's CI."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.7.0"
+  version: "0.8.0"
 ---
 
 # Scaffold

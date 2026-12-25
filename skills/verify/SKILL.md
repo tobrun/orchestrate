@@ -10,7 +10,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, and a project set up by the scaffold skill. Reviewer independence needs a harness that can start subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.7.0"
+  version: "0.8.0"
 ---
 
 # Verify
@@ -48,7 +48,6 @@ This pins the candidate by content hash, writes `.orchestrate/verify/run.json`, 
 The tool chooses the reviewers by size and risk: one `combined` reviewer for a low-risk change of at most 80 lines, otherwise one for each question, plus `security` for a risk surface or a one-way change.
 
 - `--review full`: the caller wants the full review whatever the size.
-- `--oversize "<their words>"`: only when the developer, and not the task statement, accepted a change above 1200 lines outside tests. Otherwise the caller splits it.
 - `--fresh`: a full review although the previous run of this task failed. Otherwise `start` opens a repair round, which checks only the earlier findings and the repair. Use it when the repair rewrote most of the change.
 
 If it exits 3 with "not scaffolded", stop and tell the caller to run the scaffold skill.

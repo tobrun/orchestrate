@@ -29,7 +29,7 @@ Friction: what slowed you down or was wrong in these instructions or in the proj
 ```text
 Task statement: <path to .orchestrate/work/<plan>/S<n>-task.md>
 Read first: AGENTS.md, then the ledger entries named in the task statement.
-Scope: implement exactly this slice. Budget: about <size> changed lines outside tests, at most 400; if it grows past that, stop and report where it could be split.
+Scope: implement exactly this slice. Aim for about <size> changed lines outside tests; when it needs more, finish it.
 Work in: <worktree or branch>
 Rules:
 - Write the tests that fail without the change, and see them fail first. Each acceptance criterion needs a test that exercises it.

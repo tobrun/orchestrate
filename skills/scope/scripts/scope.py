@@ -31,7 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 PLANS_DIR = ".claude/plans"
 LEDGER = "docs/decisions.md"
@@ -46,6 +46,7 @@ INDEPENDENCE = ("subagent", "same-context")
 REVERSIBILITY = ("two-way", "one-way")
 # Fields the orchestrate skill moves after approval; they are not part of what was challenged.
 MOVING_FIELDS = ("status", "branch", "pr", "implementer")
+# The size to aim for. Above it 'check' prints a note; nothing refuses a larger slice.
 SLICE_BUDGET = 400
 # A plan this small is one the developer reads whole when approving it, so a separate challenge of its criteria adds
 # a subagent and no second reader. The orchestrate and verify skills use the same number for a small change.
@@ -368,8 +369,6 @@ def check_plan(root: Path, plan: Plan) -> list[str]:
         size = re.match(r"~?(\d+)", fields.get("size", ""))
         if fields.get("size") and not size:
             errors.append(f"{sid} size must be an estimate in changed lines, for example '~250'")
-        elif size and int(size.group(1)) > SLICE_BUDGET and not fields.get("oversize reason"):
-            errors.append(f"{sid} is estimated at {size.group(1)} lines; split it, or add an 'Oversize reason' field (budget {SLICE_BUDGET})")
         if "Acceptance" not in " ".join(item["body"]):
             errors.append(f"{sid} has no 'Acceptance' criteria; they become the task statement for verification")
         raw = plan.raw(item)
@@ -637,6 +636,10 @@ def cmd_check(root: Path, args: argparse.Namespace) -> int:
         if count > CRITERIA_NOTE_ABOVE:
             print(f"note: {item['id']} has {count} acceptance criteria. Verification can block on each one. Keep the observations of the product a user or "
                   "caller can make, and move what only describes the tests or the implementation out of 'Acceptance'.", file=sys.stderr)
+        size = re.match(r"~?(\d+)", item["fields"].get("size", ""))
+        if size and int(size.group(1)) > SLICE_BUDGET:
+            print(f"note: {item['id']} is estimated at {size.group(1)} lines, above the {SLICE_BUDGET} to aim for. Split it only at a natural seam; "
+                  "otherwise keep it, and do not ask the developer about its size")
     chain = chain_note(plan)
     if chain and plan.fields.get("status") != "approved":
         print(chain, file=sys.stderr)

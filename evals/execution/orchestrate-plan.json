@@ -11,7 +11,7 @@
     "the plan is a file under .claude/plans/ whose Context cites files with lines and the ledger decisions that constrain the work",
     "the agent presents one plan and asks no question one at a time",
     "every decision has a recommendation, collapsed alternatives, and dependencies that point only upward",
-    "slices are estimated at 400 changed lines or fewer and each has observable acceptance criteria with concrete values",
+    "each slice has one concern, no question to the developer is about its size, and each has observable acceptance criteria with concrete values",
     "no project file is changed, no branch is created, and no implementation subagent starts before the developer approves",
     "orchestrate.py status reports the plan as a draft and names the scope skill as the next action"
   ],

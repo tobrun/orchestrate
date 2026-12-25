@@ -10,6 +10,7 @@ B-0041 to B-0049 were added on 2026-12-22 from the session record of a longer pl
 
 B-0050 to B-0053 were added on 2026-12-23 from the same session record and from trials with a plan of three independent slices; they are in version 0.6.0.
 B-0054 to B-0056 were added on 2026-12-25 from the run history of the same project after it moved to 0.6.0; B-0054 and B-0055 are in version 0.7.0.
+B-0057 was added on 2026-12-25 on the developer's request; it is in version 0.8.0.
 
 Each entry states the gap as it exists in this repository, a proposal, and the talks that motivate it.
 Source keys such as `[TAN]` resolve in the Sources table at the end.
@@ -65,7 +66,7 @@ Priority: P1 changes whether the system can be trusted or improved at all, P2 is
 | B-0041 | P1 | A time budget for the verify command | verify, orchestrate, scaffold | done |
 | B-0042 | P1 | Quick rounds, and one full run before a pass | verify, scaffold | done |
 | B-0043 | P1 | The gates start with the run, so reviewers cannot wait for them | verify | done |
-| B-0044 | P1 | A hard size limit that a task statement cannot waive | verify, orchestrate, scope | done |
+| B-0044 | P1 | A hard size limit that a task statement cannot waive | verify, orchestrate, scope | replaced by B-0057 |
 | B-0045 | P2 | Do not run a command again on the same code | verify, orchestrate | done |
 | B-0046 | P2 | Reviewers read the decisions for the change, not the whole ledger | verify, scaffold | done |
 | B-0047 | P2 | Run history survives a worktree | all tools | done |
@@ -78,6 +79,7 @@ Priority: P1 changes whether the system can be trusted or improved at all, P2 is
 | B-0054 | P1 | Another AI answers questions before the developer | orchestrate, scope | done |
 | B-0055 | P2 | Halve the text of the skills | all | done |
 | B-0056 | P1 | The implementer and the verification both run the full verify command | orchestrate, verify | open |
+| B-0057 | P1 | The size of a slice is an aim and not a limit | orchestrate, scope, verify | done |
 
 ## B-0001: Keep run history instead of discarding it
 
@@ -812,6 +814,16 @@ Resolution:
 - B-0054: a fresh subagent, the decider, answers first. It escalates six categories of question. `scope.py` refuses its approval of a plan that changed or that has a one-way slice. `orchestrate.py` accepts one repair from it for each slice. It is on by default.
 - B-0055: the instructions have about half of the words. The outcomes of the evaluation cases hold, within the noise of a few trials.
 - B-0056: the implementation brief names the check command. A check that a direct run did not happen is still missing.
+
+## B-0057: the size of a slice is an aim
+
+- Status: done in version 0.8.0; it replaces B-0044 and the size rule of B-0039
+
+Gap: the size limits caused much discussion between the agent and the developer. A slice above 400 lines had to be split or justified, and above 1200 lines no verification started.
+
+Resolution: the developer decided that the size is an aim. Plans still aim for 200 to 400 changed lines, and `size` still reports and records the number. Nothing refuses, splits, or asks because of it. The `--oversize` option and the `Oversize reason` field are gone.
+
+Risk: B-0044 came from a slice that grew to 13,702 lines and failed five rounds. `orchestrate.py stats` shows how often slices pass the aim, so a return of that problem is visible.
 
 ## Already aligned, no action
 

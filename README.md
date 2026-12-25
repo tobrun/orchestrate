@@ -31,7 +31,7 @@ Each pull request shows the change as it works.
 
 - Each decision goes into an append-only ledger before code depends on it. When a request conflicts with a decision, the agent stops and asks you.
 - Module boundaries are code. A static checker for your project fails the build on a forbidden import. Its message names the rule, the correct route, and the decision.
-- Each change is a pull request of 400 changed lines or fewer, tests not counted. Reviewer agents that did not write the change examine it.
+- Each change is a small pull request. The aim is 400 changed lines or fewer, tests not counted. A larger one does not stop the work. Reviewer agents that did not write the change examine it.
 - Each pull request shows the change as it works from end to end. The evidence is bound to the commit.
 - Each run is recorded. The `retro` skill proposes a check for each problem that occurs again.
 
@@ -62,6 +62,7 @@ A different agent session then grades the result against written checks.
 | 0.5.0 | not run again | 18 of 21 cases, one trial each | `v0.5.0-candidate-1x-2026-12-22`, `v0.5.0-verify-1x-2026-12-22` |
 | 0.6.0 | not run again | 14 of 16 cases, one trial each | `v0.6.0-candidate-1x-2026-12-23` |
 | 0.7.0 | not run again | 22 of 24 cases, one trial each; one of the two was then corrected and passed 6 of 6 trials | `v0.7.0-candidate-1x-2026-12-25`, `v0.7.0-scope-read-only-6x-2026-12-25` |
+| 0.8.0 | not run again | 12 of 12 trials: six planning, building, and verification cases, two trials each | `v0.8.0-size-aim-2x-2026-12-25`, `v0.8.0-flawed-change-2x-2026-12-25` |
 
 The recorded runs show these results:
 
@@ -123,7 +124,7 @@ If you installed this workflow in a different way before, look for duplicate ent
 ### Cross-harness installer
 
 ```bash
-npx skills add tobrun/orchestrate@v0.7.0 \
+npx skills add tobrun/orchestrate@v0.8.0 \
   --skill scaffold --skill orchestrate --skill scope --skill verify --skill publish --skill retro \
   -a claude-code -a codex -a cursor
 ```
@@ -131,8 +132,8 @@ npx skills add tobrun/orchestrate@v0.7.0 \
 ### GitHub CLI
 
 ```bash
-gh skill preview tobrun/orchestrate orchestrate@v0.7.0
-gh skill install tobrun/orchestrate orchestrate@v0.7.0 \
+gh skill preview tobrun/orchestrate orchestrate@v0.8.0
+gh skill install tobrun/orchestrate orchestrate@v0.8.0 \
   --agent claude-code --scope user
 ```
 

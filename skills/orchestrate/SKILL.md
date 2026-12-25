@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, a project set up by the scaffold skill, and the scope, verify, and publish skills from the same package."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.7.0"
+  version: "0.8.0"
 ---
 
 # Orchestrate
@@ -82,7 +82,7 @@ Read references/slicing.md. Read references/subagents.md when you delegate.
    When the tool refuses, follow its message. After a verify command over its time budget, the next slice must make it faster, started with `--over-budget "makes verify faster"`. Only the developer may decide to wait; then give their words.
 2. Build it from the task statement. Direct: write the tests that fail without the change, make the change, run the check command. Delegated: brief an implementation subagent, in the background and in its own worktree when the harness offers it.
 3. While a subagent works, also a reviewer of a direct slice, read references/engagement.md and, in the turn that started it, bring the developer one item worth inspecting, with its lines of code and a question or a thing to check.
-4. `TOOL size`. Over budget means split, not justify.
+4. `TOOL size`. It is an aim: continue when the slice is larger.
 5. `TOOL backlog-sync`, so the deferred findings ship with this slice. When the project lints Markdown, run that on `docs/backlog.md` now. Change nothing else after the implementer's last check: the verification reuses its result for the same code.
 6. Invoke the verify skill with the task statement. On `fail`, repair the blocking findings, yourself for a direct slice and through a repair subagent otherwise, and invoke it again. When `TOOL status` says `decide`, stop repairing and follow references/slicing.md. On `incomplete`, close the gap. Do not add reviewers that the verify skill did not require.
 7. `TOOL slice S1 verified`, then the publish skill, then `TOOL slice S1 published`.

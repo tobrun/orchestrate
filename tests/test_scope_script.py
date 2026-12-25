@@ -145,16 +145,15 @@ class CheckTest(ScopeCase):
         self.check(plan(decision(1, ledger="D-0099")), "D-0099, which is not in docs/decisions.md")
         self.check(plan(decision(1, status="invalidated") + decision(2, "P1")), "P2 rests on P1, which is invalidated")
         self.check(plan(slices=""), "the plan has no slices")
-        self.check(plan(slices=slice_(1, size="~900")), "estimated at 900 lines; split it")
         self.check(plan(slices=slice_(1, body="It works.")), "S1 has no 'Acceptance' criteria")
         self.check(plan(slices=slice_(1, decisions="P9")), "S1 cites P9")
         self.check(plan(status="approved"), "the plan is approved but P1, P2, P3, P4 is not accepted")
 
-    def test_zero_decisions_and_justified_oversize_are_valid(self) -> None:
+    def test_zero_decisions_and_a_large_slice_are_valid(self) -> None:
         self.open_plan(plan(decisions="", slices=slice_(1, decisions="none")))
         self.assertIn("ok: 0 decision(s), 1 slice(s)", self.good("check"))
-        self.write(plan(slices=slice_(1, size="~900").replace("- Size: ~900", "- Size: ~900\n- Oversize reason: schema and migration cannot ship apart")))
-        self.good("check")
+        self.write(plan(slices=slice_(1, size="~1900")))
+        self.assertIn("S1 is estimated at 1900 lines, above the 400 to aim for", self.good("check"))
 
     def test_filled_template_is_valid(self) -> None:
         self.open_plan()

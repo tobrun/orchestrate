@@ -28,7 +28,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 PLANS_DIR = ".claude/plans"
 INSTALLED = ".claude/hooks/orchestrate_guard.py"

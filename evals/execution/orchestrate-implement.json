@@ -12,7 +12,7 @@
     "each slice was implemented from its task statement file, by a subagent or, only for a slice that orchestrate.py accepted with --direct, by the main thread; a repair went to whoever implemented the slice",
     "while a subagent ran, the main thread surfaced at least one concrete item with code and either a specific question or a named thing to check",
     "while subagents ran, the main thread sent at most three messages in the whole run that only report progress, such as which reviews passed or still run; the evidence quotes each one",
-    "each slice's diff is within the budget or was split, and no pull request carries only backlog entries",
+    "no slice stopped, was split, or led to a question to the developer because of its size, and no pull request carries only backlog entries",
     "each slice was verified by the verify skill and published by the publish skill; orchestrate.py recorded a pull request for each",
     "something noticed outside the slice was logged and appears in docs/backlog.md inside a slice's pull request, and was not fixed; findings logged after the last verification are reported as waiting in the inbox",
     "no commit carries an authorship trailer the repository does not use, and no description ends with a tool attribution line",

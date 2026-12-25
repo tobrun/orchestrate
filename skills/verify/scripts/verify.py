@@ -8,7 +8,7 @@ project's run history. Standard library only.
 Usage:
   verify.py check [--base REF] [--full]
                         run the gates on the code as it is now, with no verdict; a run of the same code reuses what passed
-  verify.py start [--base REF] [--task FILE | --task-text TEXT] [--review auto|full] [--fresh] [--oversize REASON] [--no-gates] [--second-harness CMD]
+  verify.py start [--base REF] [--task FILE | --task-text TEXT] [--review auto|full] [--fresh] [--no-gates] [--second-harness CMD]
                         check the scaffold marker, pin the candidate, open a run, and start the gates in the background;
                         after a failed run of the same task, a repair round
   verify.py gates [--full] [--rerun]
@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import IO
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 RUN_DIR = ".orchestrate/verify"
 # Passed gate results, kept across runs so the same code is not checked twice. 'start' does not clear it.
@@ -73,8 +73,6 @@ QUICK_COMMAND = "verify_quick"
 SMOKE = "smoke"
 # The longest the full verify command may take before the next slice has to make it faster. A project sets its own in the marker.
 VERIFY_BUDGET = 300
-# Changed lines outside tests past which no verification starts. The orchestrate skill prints the same number.
-HARD_LIMIT = 1200
 LOCKFILES = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock", "Cargo.lock", "go.sum", "poetry.lock", "Gemfile.lock", "*.lock")
 # A reviewer stops at this point and names what it did not reach. The tool reports a longer review; it does not stop one.
 REVIEW_LIMIT_MINUTES = 20
@@ -670,10 +668,6 @@ def cmd_start(root: Path, args: argparse.Namespace) -> int:
     notes = attention(root, base, changes, contract)
     counts = line_counts(root, base, changes)
     lines, product = sum(counts.values()), product_lines(contract, counts)
-    oversize = (args.oversize or "").strip() or None
-    if product > HARD_LIMIT and base != EMPTY_TREE and not oversize:
-        raise Blocked(f"the change has {product} changed lines outside tests, above the hard limit of {HARD_LIMIT}; reviews of a change this size do not settle. "
-                      "Split it and verify each part. A task statement cannot waive this. When the developer accepts the size, pass --oversize \"<their words>\"")
     risk = risk_surfaces(contract, changes)
 
     task, task_source = None, None
@@ -745,7 +739,6 @@ def cmd_start(root: Path, args: argparse.Namespace) -> int:
         "changed_modules": modules,
         "changed_lines": lines,
         "product_lines": product,
-        "oversize": oversize if product > HARD_LIMIT else None,
         "attention": notes,
         "risk": risk,
         "review_mode": review_mode,
@@ -1334,8 +1327,6 @@ def cmd_report(root: Path, args: argparse.Namespace) -> int:
         notes.append(f"the verify command took {seconds} s, above its budget of {budget} s; the next slice has to make it faster before it adds features")
     notes += [f"review '{n}' took {m} minutes, above the limit of {run['review_limit_minutes']}" for n, m in minutes.items() if m > run["review_limit_minutes"]]
     notes += [f"review '{n}' did not reach: {'; '.join(r['unchecked'])}" for n, r in reviews.items() if r.get("unchecked")]
-    if run.get("oversize"):
-        notes.append(f"the change has {run['product_lines']} lines outside tests, above the hard limit of {HARD_LIMIT}; accepted because: {run['oversize']}")
     report = {
         "schema": REPORT_SCHEMA,
         "verdict": verdict,
@@ -1362,7 +1353,7 @@ def cmd_report(root: Path, args: argparse.Namespace) -> int:
     remove_scratch(root)
     keep = ("reviewer", "basis", "summary", "file", "line", "criterion", "decision")
     record(root, "verify-report", verdict=verdict, candidate=run["candidate"], base=run["base"], task_source=run.get("task_source"),
-           review_mode=run["review_mode"], changed_lines=run["changed_lines"], product_lines=run["product_lines"], oversize=run.get("oversize"),
+           review_mode=run["review_mode"], changed_lines=run["changed_lines"], product_lines=run["product_lines"],
            gate_level=run["gate_plan"]["level"], timing=timing, changed_modules=run["changed_modules"],
            gates=[{"name": g["name"], "status": g["status"], "seconds": g.get("seconds"), "reused": bool(g.get("reused"))} for g in gates],
            reviews=[{"reviewer": n, "status": status_of(n, r), "independence": r.get("independence"), "model": r.get("model")} for n, r in reviews.items()],
@@ -1408,7 +1399,6 @@ def main() -> int:
                        help=f"auto: one combined reviewer for a low-risk change of at most {COMBINED_MAX_LINES} lines; full: one reviewer per question")
     start.add_argument("--fresh", action="store_true",
                        help="review everything again, also when the previous run of this task failed and this one would be a repair round")
-    start.add_argument("--oversize", help=f"the developer's words for accepting a change of more than {HARD_LIMIT} lines outside tests")
     start.add_argument("--no-gates", action="store_true", help="do not start the gates; for a harness that ends background processes")
     start.add_argument("--second-harness", help="command of a second agent harness, recorded so one reviewer can run on a different model family")
     start.set_defaults(run=cmd_start)

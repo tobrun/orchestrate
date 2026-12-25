@@ -48,7 +48,7 @@ A plan is one decision document.
 Every decision has a default already chosen, with alternatives collapsed, so the developer approves it whole or changes single decisions.
 Changing a decision keeps the ones above it and marks everything that rests on it for re-evaluation.
 
-A slice is one pull request of at most 400 changed lines, tests not counted, with a few observable acceptance criteria.
+A slice is one pull request that aims for at most 400 changed lines, tests not counted, with a few observable acceptance criteria.
 Those criteria become the task statement for whoever implements the slice, the bar for the reviewers, and the claims the pull request's evidence must show.
 Before the developer sees the plan, unless it is one small two-way slice with no decisions, a fresh subagent that reads only the slices challenges each criterion: could it pass while the feature is broken?
 Each slice also says which files it touches, whether it can be undone once merged, and how.
@@ -83,7 +83,7 @@ They communicate through files in the project they work on.
 - No slice starts before the plan is approved, by the decider or by the developer, and scoping changes no project file.
 - A slice is marked verified only by a pass verdict for the exact code in the tree, identified by a content hash.
 - That verdict rests on one full run of the verify command on that code, also when the rounds before it ran a quick command and the journeys of the changed modules.
-- No verification starts on a change of more than 1200 lines outside tests unless the developer accepted the size, and no new slice starts while the verify command is over its time budget.
+- No new slice starts while the verify command is over its time budget.
 - A slice is published only from that verified code, with at least one piece of evidence.
 - Existing ledger decisions cannot be rewritten, and a contract change needs a new decision.
 - A reviewer can block only on a stated basis: an acceptance criterion, an accepted decision, the contract, a regression, weakened evidence, or a security flaw. Everything else is advisory.

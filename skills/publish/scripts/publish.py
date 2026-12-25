@@ -29,7 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 RUN_DIR = ".orchestrate/publish"
 VERIFY_REPORT = ".orchestrate/verify/report.json"

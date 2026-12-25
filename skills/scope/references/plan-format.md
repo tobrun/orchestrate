@@ -26,7 +26,7 @@ Use `needs-input` only when no responsible default exists, as `**Question:**` wi
 
 ## Slices
 
-A slice is one pull request of 200 to 400 changed lines; tests, fixtures, lock files, and generated code are not counted. Above 1200 the verify skill refuses it, whatever the reason.
+A slice is one pull request. Aim for 200 to 400 changed lines, tests, fixtures, lock files, and generated code not counted. That is an aim, not a limit: split only at a natural seam, and never ask about size.
 It leaves the project working, delivers something observable, and has one concern. Cut along module boundaries, contract first.
 Work that an earlier slice left behind gets a slice of its own.
 
@@ -38,7 +38,6 @@ Work that an earlier slice left behind gets a slice of its own.
 | Size | Changed lines outside tests: the total, then the estimate for each file, also the driver and the documents: `~250 (src/ui/ui.ts 120, tools/drive.mjs 90, docs/features.md 40)` |
 | Reversibility | `two-way`, or `one-way` |
 | Features | Only with `docs/features.md`: the features it changes, by name, or `none`. A slice that builds a `planned` feature adds its journey to the driver and sets it to `built` |
-| Oversize reason | Only above 400 lines, when a split leaves the project broken in between |
 
 The longest chain of `Depends on` sets the time the plan takes, so keep it short: put the shared interface, and a shared edit such as the registration of modules, into the first slice, so the others depend on it and not on each other. Do not invent independence: a slice whose tests need another one depends on it.
 
@@ -50,7 +49,7 @@ Each slice also states:
 - Interface: when the files span more than one module, the message, type, or signature they share, written out.
 - Behavior: when it introduces or changes a state machine, a mermaid `stateDiagram-v2` block of what the user observes. Each transition is covered by a criterion.
 
-Cut work that is too large by module after the interface, by the main path and then cases in groups, by a refactor alone and then the change, by a new path beside the old, or behind a flag that the last slice enables.
+Cut large work by module after the interface, by the main path and then cases in groups, by a refactor alone and then the change, by a new path beside the old, or behind a flag that the last slice enables.
 
 ### Acceptance criteria
 

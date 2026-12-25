@@ -642,26 +642,19 @@ class ReuseTest(VerifyCase):
 
 
 class LimitsTest(VerifyCase):
-    def test_a_change_above_the_hard_limit_does_not_start(self) -> None:
-        big = self.project / "src" / "ui" / "big.ts"
-        big.write_text("export const x = 1;\n" * (verify.HARD_LIMIT + 1))
-        task = "Add constants. The size is not a blocking finding."
-        refused = self.verify("start", "--no-gates", "--task-text", task)
-        self.assertEqual(refused.returncode, 3)
-        self.assertIn(f"{verify.HARD_LIMIT + 1} changed lines outside tests, above the hard limit", refused.stderr)
-        self.assertFalse(self.run_dir.exists())
-        run = self.start("--oversize", "Generated once, I accept it.")
-        self.assertEqual(run["oversize"], "Generated once, I accept it.")
+    def test_a_large_change_is_verified_like_any_other(self) -> None:
+        (self.project / "src" / "ui" / "big.ts").write_text("export const x = 1;\n" * 5000)
+        self.assertEqual(self.start()["product_lines"], 5000)
         self.assertEqual(self.verify("gates").returncode, 0)
         self.all_reviews()
-        self.assertIn("accepted because: Generated once, I accept it.", " ".join(self.report(0)[0]["notes"]))
+        self.assertEqual(self.report(0)[0]["verdict"], "pass")
 
     def test_tests_and_lock_files_do_not_count(self) -> None:
         self.change_source()
-        (self.project / "src" / "ui" / "big.test.ts").write_text("x\n" * (verify.HARD_LIMIT + 1))
-        (self.project / "package-lock.json").write_text("x\n" * (verify.HARD_LIMIT + 1))
+        (self.project / "src" / "ui" / "big.test.ts").write_text("x\n" * 1201)
+        (self.project / "package-lock.json").write_text("x\n" * 1201)
         run = self.start()
-        self.assertEqual((run["product_lines"], run["oversize"]), (1, None))
+        self.assertEqual(run["product_lines"], 1)
 
     def test_a_slow_verify_command_is_reported_against_the_budget(self) -> None:
         marker = json.loads((self.project / ".orchestrate" / "scaffold.json").read_text())

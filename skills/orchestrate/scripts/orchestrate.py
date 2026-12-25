@@ -10,7 +10,7 @@ Usage:
   orchestrate.py status                     where the work stands and the next action
   orchestrate.py slice S1 STATUS [--direct] move a slice: in-progress, verified, published, merged
                                             --direct: you implement a small two-way slice yourself, with no subagent
-  orchestrate.py size [--base REF]          changed lines against the slice budget; tests are counted apart
+  orchestrate.py size [--base REF]          changed lines against the size to aim for; it never refuses
   orchestrate.py allow-repair S1 --reason R the developer allows one more repair after the limit; --answer Q1: the decider did
   orchestrate.py decider off                the developer answers every question; by default another AI answers first
   orchestrate.py decider on [--push --reason R]
@@ -40,7 +40,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 PLANS_DIR = ".claude/plans"
 WORK_DIR = ".orchestrate/work"
@@ -60,9 +60,8 @@ HISTORY_DIR = ".orchestrate/history"
 HISTORY = ".orchestrate/history/events.jsonl"
 HISTORY_SCHEMA = "orchestrate-history/v1"
 
+# The size to aim for. Nothing refuses a larger slice.
 SLICE_BUDGET = 400
-# Past this the verify tool starts no verification. It uses the same number and counts the same lines.
-HARD_LIMIT = 1200
 # A slice this small is cheaper to implement in the conversation that already holds the plan than to brief out.
 # The verify skill uses the same number for the change that one combined reviewer can judge.
 DIRECT_LIMIT = 80
@@ -84,7 +83,7 @@ ESCALATE = {
     "access": "It needs a credential, a secret, an account, a permission, money, or an action that only the developer can do.",
     "outside": "It changes something outside this project, or publishes something that the developer has not allowed.",
     "against-developer": "It goes against the developer's request, or changes or replaces a decision with `Decided by: human`.",
-    "weaker-check": "It makes a check weaker: it removes, skips, or loosens a test, gate, rule, acceptance criterion, target, or time budget. A stricter or clearer one is not weaker.",
+    "weaker-check": "It makes a check weaker: it removes, skips, or loosens a test, gate, rule, acceptance criterion, target, or time budget. A stricter or clearer one is not weaker. The size of a change is an aim and not a check.",
     "only-they-know": "It needs a fact or a preference that the project does not show, and a wrong guess is expensive to correct later.",
 }
 OPEN_STATUSES = ("in-progress", "verified", "published")
@@ -692,14 +691,11 @@ def cmd_size(root: Path, args: argparse.Namespace) -> int:
     total = sum(counted.values()) - tests
     for rel, n in sorted(counted.items(), key=lambda kv: -kv[1])[:10]:
         print(f"  {n:5d}  {rel}{'  (test, not counted)' if TEST_PATH_RE.search(rel) else ''}")
-    print(f"{total} changed line(s) against {args.base}; budget {args.budget} "
+    print(f"{total} changed line(s) against {args.base}; aim for {args.budget} "
           f"({tests} line(s) of tests and fixtures, lock files, ignored paths and {BACKLOG} not counted)")
     record(root, "size", plan=plan_slug(root, args), lines=total, test_lines=tests, budget=args.budget, over=total > args.budget)
     if total > args.budget:
-        print("over budget: split the slice at a seam that can be reviewed and verified on its own", file=sys.stderr)
-        if total > HARD_LIMIT:
-            print(f"above the hard limit of {HARD_LIMIT}: the verify skill does not start on this change", file=sys.stderr)
-        return 1
+        print("larger than the aim, which is fine: continue with the slice, and do not ask the developer about its size")
     return 0
 
 
@@ -1116,7 +1112,7 @@ def cmd_stats(root: Path, args: argparse.Namespace) -> int:
     print(f"blocking findings by basis: {basis}")
     print(f"advisory findings: {stats['advisory']}; reviews in the author's context: {stats['same_context_reviews']}")
     print(f"developer corrections logged: {stats['corrections']}; friction reports: {stats['friction']}")
-    print(f"size checks over budget: {stats['size_overruns']} of {stats['size_checks']}")
+    print(f"size checks above the aim: {stats['size_overruns']} of {stats['size_checks']}")
     logged = ", ".join(f"{kind} {count}" for kind, count in sorted(stats["logged"].items())) or "none"
     print(f"deferred findings by kind: {logged}")
     decided = stats["decider"]
@@ -1153,7 +1149,7 @@ def main() -> int:
     slice_parser.add_argument("--over-budget", metavar="REASON",
                               help="with in-progress, when the verify command is over its time budget: this slice makes it faster, or the developer's words for waiting")
     slice_parser.set_defaults(run=cmd_slice)
-    size = sub.add_parser("size", parents=[common], help="changed lines against the slice budget")
+    size = sub.add_parser("size", parents=[common], help="changed lines against the size to aim for")
     size.add_argument("--base", default="HEAD", help="commit to measure from (default: HEAD)")
     size.add_argument("--budget", type=int, default=SLICE_BUDGET)
     size.set_defaults(run=cmd_size)

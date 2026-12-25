@@ -669,24 +669,21 @@ class VerifyBudgetTest(OrchestrateCase):
         out = self.good("status")
         self.assertIn("The same rule blocked it twice: 'The screen changed.'. Take that rule back to the scope skill", out)
 
-    def test_both_tools_use_the_same_hard_limit(self) -> None:
+    def test_both_tools_skip_the_same_lock_files(self) -> None:
         sys.path.insert(0, str(ROOT / "skills" / "verify" / "scripts"))
         import verify
-        self.assertEqual((orchestrate.HARD_LIMIT, orchestrate.LOCKFILES), (verify.HARD_LIMIT, verify.LOCKFILES))
-        (self.project / "src" / "ui" / "big.ts").write_text("x\n" * (orchestrate.HARD_LIMIT + 1))
-        self.bad("the verify skill does not start on this change", "size")
+        self.assertEqual(orchestrate.LOCKFILES, verify.LOCKFILES)
 
 
 class SizeAndBacklogTest(OrchestrateCase):
-    def test_size_budget(self) -> None:
-        (self.project / "src" / "ui" / "big.ts").write_text("export const x = 1;\n" * 401)
+    def test_size_is_an_aim_and_never_refuses(self) -> None:
+        (self.project / "src" / "ui" / "big.ts").write_text("export const x = 1;\n" * 1401)
         (self.project / "package-lock.json").write_text("{}\n" * 5000)
-        result = self.orch("size")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("401 changed line(s) against HEAD; budget 400", result.stdout)
-        self.assertIn("split the slice", result.stderr)
+        out = self.good("size")
+        self.assertIn("1401 changed line(s) against HEAD; aim for 400", out)
+        self.assertIn("continue with the slice", out)
         (self.project / "src" / "ui" / "big.ts").write_text("export const x = 1;\n" * 400)
-        self.good("size")
+        self.assertNotIn("larger than the aim", self.good("size"))
 
     def test_tests_and_fixtures_are_counted_apart_from_the_budget(self) -> None:
         (self.project / "src" / "ui" / "big.ts").write_text("export const x = 1;\n" * 300)
@@ -694,7 +691,7 @@ class SizeAndBacklogTest(OrchestrateCase):
         (self.project / "tests").mkdir(exist_ok=True)
         (self.project / "tests" / "test_big.py").write_text("pass\n" * 200)
         out = self.good("size")
-        self.assertIn("300 changed line(s) against HEAD; budget 400 (700 line(s) of tests and fixtures", out)
+        self.assertIn("300 changed line(s) against HEAD; aim for 400 (700 line(s) of tests and fixtures", out)
         self.assertIn("(test, not counted)", out)
 
     def test_backlog_does_not_count_toward_the_budget(self) -> None:
