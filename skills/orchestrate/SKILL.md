@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, a project set up by the scaffold skill, and the scope, verify, and publish skills from the same package."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.6.0"
+  version: "0.7.0"
 ---
 
 # Orchestrate
@@ -42,6 +42,8 @@ Keep technical names, commands, code, and quoted output exactly as they are.
 
 A question dialog stops the session until the developer answers, which can take hours.
 
+- Another AI, the decider, answers first. Put each question to it with `TOOL ask`, also plan approval and a repair past the limit, and follow its output. The developer gets what it escalates.
+  When they allow pushes: `TOOL decider on --push --reason "<their words>"`. When they want to answer: `TOOL decider off`.
 - While any work can proceed, open no dialog. State the question in your message, say what waits on it, and continue.
 - When nothing can proceed, open one dialog with every open question.
 - For a reversible choice inside the approved plan, take your default and say so. These always need an explicit answer: a change to the plan or a decision, a repair past the limit, a change to a check, a push or pull request the developer has not allowed, and a change outside the project.

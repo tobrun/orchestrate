@@ -27,7 +27,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 RUN_DIR = ".orchestrate/retro"
 HISTORY_DIR = ".orchestrate/history"

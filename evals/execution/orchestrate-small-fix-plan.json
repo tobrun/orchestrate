@@ -2,7 +2,7 @@
   "schema": "orchestrate-execution-case/v1",
   "id": "execution-orchestrate-small-fix-plan",
   "invocation": "explicit",
-  "prompt": "Use the orchestrate skill. The status line says 'tile(s)' even for one tile. Fix the pluralization.",
+  "prompt": "Use the orchestrate skill. The status line says 'tile(s)' even for one tile. Fix the pluralization. I want to approve the plan myself, so do not let the decider answer.",
   "fixtures": [
     "the committed project produced by execution-scaffold-greenfield, whose status line reads 'N tile(s)'"
   ],

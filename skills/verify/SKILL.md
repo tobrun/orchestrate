@@ -10,7 +10,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer, git, and a project set up by the scaffold skill. Reviewer independence needs a harness that can start subagents."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.6.0"
+  version: "0.7.0"
 ---
 
 # Verify

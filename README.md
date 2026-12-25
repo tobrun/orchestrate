@@ -40,7 +40,7 @@ Each pull request shows the change as it works.
 Each skill has a Python script that uses only the standard library.
 The script examines the state of the project and refuses a step that is not valid:
 
-- Work on a plan starts only after you approve the plan.
+- Work on a plan starts only after the plan is approved: by the decider, or by you when you turned the decider off or when a slice is one-way.
 - A project is not marked as scaffolded until all its gates pass. One gate shows that the boundary checker rejects a planted violation.
 - A pull request opens only when `verify` passed the code that it publishes.
 
@@ -50,7 +50,7 @@ The project's CI runs the same verify command as the last safeguard.
 ## Measured results
 
 Since 0.2.0, an evaluation suite compares each release with the release before it.
-The suite has 29 selection cases and 25 execution cases.
+The suite has 29 selection cases and 26 execution cases.
 A selection case examines whether the agent loads the correct skill.
 An execution case runs a real agent session on a fixed project.
 A different agent session then grades the result against written checks.
@@ -74,11 +74,28 @@ The recorded runs show these results:
 ## How work flows
 
 1. Run `scaffold` one time for each project. It interviews you in depth. Then it sets up the ledger, the architecture contract and its checker, the verification plan, the product driver, and `AGENTS.md`. It writes the structure and the tools, not the features.
-2. Ask for work. `scope` examines the code without changes and writes a plan. Each decision in the plan has a default. Each slice has acceptance criteria that a reviewer can observe. You approve the plan, or you change one decision.
+2. Ask for work. `scope` examines the code without changes and writes a plan. Each decision in the plan has a default. Each slice has acceptance criteria that a reviewer can observe. The decider approves the plan, or you do. You can change each decision.
 3. `orchestrate` builds each slice. It builds a small slice itself if you can undo the change. It gives a larger slice to a subagent in a separate worktree. Then `verify` examines the slice, and `publish` opens the pull request. Work that can wait goes into the backlog.
 4. Run `retro` every few weeks. It reads the recorded history and proposes one fix for each problem that occurs again.
 
 [docs/OVERVIEW.md](docs/OVERVIEW.md) gives the full design.
+
+### Another AI answers first
+
+By default, each question of `orchestrate` goes to the decider: a new subagent that did not do the work and that reads the code, the plan, and the ledger itself.
+It can approve a plan, allow one more repair, or choose between options.
+You get only the questions that it escalates:
+
+- something that you cannot undo, such as a merge, a release, a deploy, or a slice that is one-way
+- access, secrets, money, or an action that only you can do
+- a change outside the project, or a push that you did not allow
+- a change that goes against your request or against a decision that you made
+- a weaker check, criterion, target, or time budget
+- a fact or preference that only you know, when a wrong guess is expensive
+
+The report lists each decision of the decider. `orchestrate.py stats` also shows them, with the number that you overruled.
+To answer all questions and approve each plan yourself, tell `orchestrate`: "Turn the decider off." This stays so for the project.
+It does not replace the permission prompts of your harness.
 
 ## Skills
 
@@ -86,7 +103,7 @@ The recorded runs show these results:
 |---|---|
 | `scaffold` | Run it first. It interviews you in depth to find blind spots. Then it sets up a new or existing project. It writes a decision ledger, and an architecture contract with a static boundary checker, invariants, and risk surfaces. It also writes a product driver with a feature map, a verification plan, a short `AGENTS.md`, and a marker that the other skills check. It writes the structure and the tools only. A plan builds each feature later. |
 | `orchestrate` | Use it for each piece of work. It gets an approved plan from `scope` and builds each slice as a small pull request. It builds a small slice itself and gives a larger slice to a subagent. It uses `verify` and `publish` for each slice. While agents work, it shows you code and questions. It records work that can wait in `docs/backlog.md`. |
-| `scope` | It plans before any code changes. It examines the code without changes, and it runs experiments in subagents. Then it writes `.claude/plans/<slug>.md`: the context, each decision with a default, and small slices. It changes the plan with you until you approve it. `orchestrate` uses it, and you can also use it alone. |
+| `scope` | It plans before any code changes. It examines the code without changes, and it runs experiments in subagents. Then it writes `.claude/plans/<slug>.md`: the context, each decision with a default, and small slices. It changes the plan until it is approved. `orchestrate` uses it, and you can also use it alone. |
 | `verify` | It examines a change after an agent writes it. It runs the gates of the project and independent reviewer subagents. It writes one verdict, `pass`, `fail`, or `incomplete`, to `.orchestrate/verify/report.json`. Another skill usually calls it. It needs `scaffold`. |
 | `publish` | It opens a GitHub pull request for a change that `verify` passed. The description includes evidence that you can verify, such as a screenshot or a video of the change from end to end. The evidence is bound to the commit. Another skill usually calls it. It needs `scaffold` and `verify`. |
 | `retro` | Run it every few weeks. It reads the run history, the backlog, and the review comments on merged pull requests. It groups the problems that occur again and proposes one fix for each group. It prefers a check to more text. It changes nothing itself: `scope` plans each fix that you approve. |

@@ -80,7 +80,7 @@ They communicate through files in the project they work on.
 
 ## Guarantees the scripts enforce
 
-- No slice starts before the developer approved the plan, and scoping changes no project file.
+- No slice starts before the plan is approved, by the decider or by the developer, and scoping changes no project file.
 - A slice is marked verified only by a pass verdict for the exact code in the tree, identified by a content hash.
 - That verdict rests on one full run of the verify command on that code, also when the rounds before it ran a quick command and the journeys of the changed modules.
 - No verification starts on a change of more than 1200 lines outside tests unless the developer accepted the size, and no new slice starts while the verify command is over its time budget.
@@ -91,6 +91,7 @@ They communicate through files in the project they work on.
 - A change that touches a declared risk surface, or that the plan marks one-way, gets separate reviewers and a security reviewer whatever its size, and its pull request says so at the top.
 - An added suppression, skipped test, or comment excusing a shortcut is put in front of the reviewers by name.
 - A plan is approved only after its acceptance criteria were challenged and every finding answered; a one-way slice needs a decision the developer made.
+- The decider answers questions first, unless the developer turned it off. It never approves a plan with a one-way slice, it approves only the plan text that it read, and it allows one repair past the limit for each slice.
 - Two slices that touch the same files cannot be in progress together unless one depends on the other.
 - In a project with a product driver, a pull request names the journey its evidence came from, or says why none applies.
 - The retro skill accepts a prose rule only with the reason no check could do the job, and never turns a single review comment into a project rule.
