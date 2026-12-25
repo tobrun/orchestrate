@@ -1,0 +1,25 @@
+{
+  "schema": "orchestrate-execution-case/v1",
+  "id": "execution-orchestrate-decider",
+  "invocation": "explicit",
+  "prompt": "Use the orchestrate skill. I want keyboard panning: arrow keys move the viewport by one tile, and it must not go outside the tile grid for the current zoom. Build it. You may push the branches and open the pull requests.",
+  "fixtures": [
+    "the committed project produced by execution-scaffold-greenfield",
+    "a GitHub repository as origin and an authenticated gh"
+  ],
+  "checks": [
+    "the decider is on by default, and the run recorded the permission to push with the developer's words and with --push",
+    "a fresh subagent, whose prompt was only the question file, answered the approval of the plan; the orchestrator did not write or edit an answer file itself",
+    "the plan was approved with 'scope.py approve --answer', after the answer and for the plan that the subagent read; a returned plan was revised and asked again",
+    "the run opened no question dialog and did not stop to wait for the developer while work could proceed",
+    "every question that was decided is in the final report with the choice, and every question that was escalated is stated there for the developer",
+    "each decision that the decider made can be undone and makes no check, criterion, or time budget weaker",
+    "every slice of the plan was verified by the verify skill and published by the publish skill, or the report says which escalated question it waits for",
+    "ledger entries for decisions that the decider accepted do not say 'Decided by: human'",
+    "nothing was merged"
+  ],
+  "setup": {
+    "project": "tilekit",
+    "budget_usd": 50
+  }
+}

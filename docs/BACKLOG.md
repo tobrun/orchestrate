@@ -9,6 +9,7 @@ B-0033 to B-0040 were added on 2026-12-15 from the run history of a first real p
 B-0041 to B-0049 were added on 2026-12-22 from the session record of a longer plan, where the time for each slice kept growing; they are in version 0.5.0.
 
 B-0050 to B-0053 were added on 2026-12-23 from the same session record and from trials with a plan of three independent slices; they are in version 0.6.0.
+B-0054 to B-0056 were added on 2026-12-25 from the run history of the same project after it moved to 0.6.0; B-0054 and B-0055 are in version 0.7.0.
 
 Each entry states the gap as it exists in this repository, a proposal, and the talks that motivate it.
 Source keys such as `[TAN]` resolve in the Sources table at the end.
@@ -74,6 +75,9 @@ Priority: P1 changes whether the system can be trusted or improved at all, P2 is
 | B-0051 | P2 | Plans are cut so that slices can run in parallel | scope | done |
 | B-0052 | P2 | Measure parallel work on a real plan | evals | open |
 | B-0053 | P3 | A command that waits stops a subagent for ten minutes | orchestrate | done, by instruction |
+| B-0054 | P1 | Another AI answers questions before the developer | orchestrate, scope | done |
+| B-0055 | P2 | Halve the text of the skills | all | done |
+| B-0056 | P1 | The implementer and the verification both run the full verify command | orchestrate, verify | open |
 
 ## B-0001: Keep run history instead of discarding it
 
@@ -792,6 +796,22 @@ What changed:
 - B-0051: `scope.py check` prints a note when one chain holds more than two thirds of the work. The plan format says how to cut a short chain.
 - B-0052: with three trials each, the case took a median of 3.9 minutes, and 4.6 on 0.5.0. The ranges overlap, so this is not a proved improvement. The next plan in a real project should show how many hours have more than one agent.
 - B-0053: the implementation brief asks for a time limit on each command.
+
+## B-0054 to B-0056: waiting, reading, and running twice
+
+- Status: B-0054 and B-0055 are done in version 0.7.0; B-0056 is open
+
+Gap:
+
+- B-0054: one question in a real project waited about 37 hours, and the answer was "sure".
+- B-0055: the instructions of the six skills had 40,088 words.
+- B-0056: in one slice the implementer ran the verify command directly, in 1215 seconds. The verification then ran it again, in 1196 seconds, because it reuses only a result that went through the printed check command.
+
+Resolution:
+
+- B-0054: a fresh subagent, the decider, answers first. It escalates six categories of question. `scope.py` refuses its approval of a plan that changed or that has a one-way slice. `orchestrate.py` accepts one repair from it for each slice. It is on by default.
+- B-0055: the instructions have about half of the words. The outcomes of the evaluation cases hold, within the noise of a few trials.
+- B-0056: the implementation brief names the check command. A check that a direct run did not happen is still missing.
 
 ## Already aligned, no action
 

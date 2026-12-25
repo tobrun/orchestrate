@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import IO
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 RUN_DIR = ".orchestrate/verify"
 # Passed gate results, kept across runs so the same code is not checked twice. 'start' does not clear it.

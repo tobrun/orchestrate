@@ -11,7 +11,7 @@ license: MIT
 compatibility: "Requires Python 3.9 or newer and git. Uses the decision ledger when the scaffold skill set up the project."
 metadata:
   author: "Tobrun Van Nuland"
-  version: "0.6.0"
+  version: "0.7.0"
 ---
 
 # Scope
@@ -77,7 +77,7 @@ Do not interview the developer one question at a time. In one message give:
 4. Any disputed criterion that you kept, with the reason.
 5. The path to the file.
 
-Then stop and wait.
+Then stop and wait; if orchestrate invoked you with its decider on, return to it instead.
 
 ### 6. Revise
 
@@ -86,7 +86,7 @@ If they ask for more exploration, update Context before you touch decisions.
 
 ### 7. Record approval
 
-Only when the developer has said that they approve:
+Only when the developer has said that they approve, or with `--answer Q<n>` when the orchestrate skill's decider approved the plan in that question:
 
 ```bash
 TOOL approve

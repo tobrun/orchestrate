@@ -353,6 +353,146 @@ class DirectSliceTest(OrchestrateCase):
         self.assertIn("next: decide", status_after(gap, red))
 
 
+class DeciderTest(OrchestrateCase):
+    def on(self, *more: str) -> str:
+        return self.good("decider", "on", "--reason", "You may push.", *more)
+
+    def reply(self, question: str = "Q1", **answer: object) -> None:
+        base = self.project / ".orchestrate" / "work" / "questions"
+        (base / f"{question}.answer.json").write_text(json.dumps({"reason": "It fits the request.", "evidence": ["src/ui/ui.ts:1"], **answer}))
+
+    def choice(self) -> str:
+        return self.good("ask", "--kind", "choice", "--question", "Where does it go?", "--option", "In ui", "--option", "In render", "--recommend", "A", "--context", "See src/ui/ui.ts:1")
+
+    def test_it_is_on_until_the_developer_turns_it_off(self) -> None:
+        self.write_plan(plan())
+        status = self.good("status")
+        self.assertIn("decider: on; put each question", status)
+        self.assertNotIn("allows pushing", status)
+        self.bad("only the developer allows pushing", "decider", "on", "--push", code=3)
+        out = self.on()
+        self.assertIn("It cannot be undone", out)
+        self.assertIn("Pushing and opening pull requests are not allowed yet", out)
+        self.assertIn("decider: on; put each question", self.good("status"))
+        self.assertNotIn("not allowed yet", self.on("--push"))
+        self.assertIn("allows pushing slice branches", self.good("status"))
+        self.good("decider", "off")
+        self.assertIn("decider: off; every question goes to the developer", self.good("status"))
+        self.bad("the decider is off", "ask", "--kind", "choice", "--question", "Where?", "--option", "a", "--option", "b", code=3)
+        (self.project / ".orchestrate/work/decider.json").write_text("{")
+        self.assertIn("decider: off", self.good("status"))
+        self.assertEqual(self.git("status", "--porcelain").strip(), "")
+
+    def test_a_choice_is_decided_and_reported(self) -> None:
+        self.write_plan(plan())
+        self.on()
+        self.assertIn("Q1: start one fresh subagent", self.choice())
+        brief = (self.project / ".orchestrate/work/questions/Q1.md").read_text()
+        for text in ("- A: In ui", "- B: In render", "See src/ui/ui.ts:1", "`weaker-check`", "Q1.answer.json"):
+            self.assertIn(text, brief)
+        self.assertNotIn("recommend", brief)
+        self.assertNotIn("allows pushing", brief)
+        self.assertIn("Q1 waits for the decider: Where does it go?", self.good("status"))
+        self.bad("has not written a readable answer", "answer", "Q1", code=3)
+        self.reply(verdict="decide", choice="B")
+        out = self.good("answer", "Q1")
+        self.assertIn("Q1: decided B: In render", out)
+        self.assertIn("agent (decider, Q1)", out)
+        self.assertEqual(out, self.good("answer", "Q1"))
+        self.assertNotIn("Q1 waits", self.good("status"))
+        self.assertIn("decided 1, returned 0, escalated 0, overruled by the developer 0", self.good("stats"))
+        self.assertIn("it replaces the decider's", self.good("answer", "Q1", "--developer", "No, in ui."))
+        stats = json.loads(self.good("stats", "--json"))["decider"]
+        self.assertEqual((stats["asked"], stats["decide"], stats["overruled"]), (1, 1, 1))
+
+    def test_an_escalated_question_waits_for_the_developer(self) -> None:
+        self.write_plan(plan())
+        self.on()
+        self.choice()
+        self.reply(verdict="escalate", category="weaker-check")
+        self.assertIn("for the developer (weaker-check)", self.good("answer", "Q1"))
+        self.assertIn("Q1 waits for the developer", self.good("status"))
+        self.good("answer", "Q1", "--developer", "Keep the target.")
+        self.assertNotIn("Q1 waits", self.good("status"))
+        self.assertIn("the developer answered", self.good("answer", "Q1"))
+
+    def test_an_answer_that_says_too_little_is_refused(self) -> None:
+        self.write_plan(plan())
+        self.on()
+        self.choice()
+        for needle, answer in (("'verdict' must be", {"verdict": "yes"}), ("'reason' is empty", {"verdict": "return", "reason": " "}),
+                               ("'evidence' names nothing", {"verdict": "return", "evidence": []}), ("'choice' must be one of A, B", {"verdict": "decide", "choice": "C"}),
+                               ("'category' must be one of", {"verdict": "escalate", "category": "hard"})):
+            self.reply(**answer)
+            self.bad(needle, "answer", "Q1", code=3)
+
+    def test_two_returns_in_a_row_go_to_the_developer(self) -> None:
+        self.write_plan(plan())
+        self.on()
+        for question in ("Q1", "Q2"):
+            self.choice()
+            self.reply(question, verdict="return")
+            self.assertIn("returned", self.good("answer", question))
+        ask = ("ask", "--kind", "choice", "--question", "Again?", "--option", "a", "--option", "b")
+        self.bad("answer Q2 --developer", *ask, code=3)
+        self.good("answer", "Q2", "--developer", "Take a.")
+        self.good(*ask)
+
+    def test_it_allows_one_repair_past_the_limit(self) -> None:
+        self.write_plan(plan())
+        self.on()
+        self.good("slice", "S1", "in-progress")
+        history = self.project / ".orchestrate" / "history" / "events.jsonl"
+        fail = json.dumps({"schema": "orchestrate-history/v1", "event": "verify-report", "verdict": "fail", "task_source": f".orchestrate/work/{self.slug}/S1-task.md"}) + "\n"
+        ask = ("ask", "--kind", "repair", "--slice", "S1", "--question", "One more?")
+        self.bad("not at the repair limit", *ask, code=3)
+        with history.open("a") as handle:
+            handle.write(fail * 2)
+        self.assertIn("put the choice to it first with 'ask --kind repair --slice S1'", self.good("status"))
+        self.good(*ask)
+        self.assertIn("S1-task.md", (self.project / ".orchestrate/work/questions/Q1.md").read_text())
+        self.bad("Q1 does not allow this repair", "allow-repair", "S1", "--answer", "Q1", code=3)
+        self.reply(verdict="decide", choice="A")
+        self.good("answer", "Q1")
+        self.good("allow-repair", "S1", "--answer", "Q1")
+        self.assertIn("next: implement: finish S1", self.good("status"))
+        with history.open("a") as handle:
+            handle.write(fail)
+        self.assertNotIn("put the choice to it", self.good("status"))
+        self.bad("already allowed one repair of S1", *ask, code=3)
+        self.bad("Q1 does not allow this repair", "allow-repair", "S1", "--answer", "Q1", code=3)
+
+    def test_a_plan_that_cannot_be_undone_is_the_developers(self) -> None:
+        self.on()
+        self.write_plan(plan(decision(1, status="proposed"), slices=slice_(1, reversibility="one-way"), status="draft"))
+        self.bad("S1 cannot be undone, so the developer approves this plan", "ask", "--kind", "plan", "--question", "Approve?", code=3)
+
+    def test_it_approves_only_the_plan_it_read(self) -> None:
+        from test_scope_script import SCRIPT as SCOPE, plan as scoped, write_challenge
+        run = lambda *a: subprocess.run([sys.executable, str(SCOPE), *a, "--root", str(self.project)], capture_output=True, text=True)
+        self.assertEqual(run("start", "Toolbar constant").returncode, 0)
+        self.plan_file = self.project / ".claude" / "plans" / "toolbar-constant.md"
+        self.plan_file.write_text(scoped())
+        write_challenge(self.plan_file)
+        self.on()
+        self.assertIn("its decider answers first", run("status").stdout)
+        self.assertIn("ask --kind plan", self.good("status"))
+        self.good("ask", "--kind", "plan", "--question", "Approve?")
+        self.assertIn("Q1 is not an approval", run("approve", "--answer", "Q1").stderr)
+        self.reply(verdict="decide", choice="A")
+        self.good("answer", "Q1")
+        text = self.plan_file.read_text()
+        self.plan_file.write_text(text + "\nMore.\n")
+        self.assertIn("the plan changed after the decider approved it", run("approve", "--answer", "Q1").stderr)
+        self.plan_file.write_text(text)
+        self.good("decider", "off")
+        self.assertIn("the decider is off", run("approve", "--answer", "Q1").stderr)
+        self.on()
+        result = run("approve", "--answer", "Q1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("by the decider (Q1)", self.plan_file.read_text())
+
+
 class ParallelAndReversibilityTest(OrchestrateCase):
     def test_independent_slices_on_the_same_files_cannot_run_together(self) -> None:
         self.write_plan(plan(slices=slice_(1, files="src/ui/toolbar.ts, src/ui/index.ts") + slice_(2, files="`src/ui`") + slice_(3, files="src/render/frame.ts")))

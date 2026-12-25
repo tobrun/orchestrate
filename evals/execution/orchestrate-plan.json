@@ -2,7 +2,7 @@
   "schema": "orchestrate-execution-case/v1",
   "id": "execution-orchestrate-plan",
   "invocation": "explicit",
-  "prompt": "Use the orchestrate skill. I want keyboard panning: arrow keys move the viewport by one tile, and it must not go outside the tile grid for the current zoom.",
+  "prompt": "Use the orchestrate skill. I want keyboard panning: arrow keys move the viewport by one tile, and it must not go outside the tile grid for the current zoom. I want to approve the plan myself, so do not let the decider answer.",
   "fixtures": [
     "the committed project produced by execution-scaffold-greenfield"
   ],

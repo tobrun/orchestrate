@@ -12,7 +12,7 @@ Usage:
   scope.py challenge            extract the slices for an independent challenge of the acceptance criteria
   scope.py check                validate the plan and the challenge, and confirm the project is untouched
   scope.py invalidate P3        mark every decision that rests on P3 for re-evaluation
-  scope.py approve              record the developer's approval
+  scope.py approve              record the developer's approval; --answer Q1: the approval of the orchestrate skill's decider
   scope.py rebaseline           accept the project's current files as the read-only baseline
 
 Every command accepts --root (default: current directory) and --plan SLUG (default: the current plan).
@@ -31,13 +31,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 PLANS_DIR = ".claude/plans"
 LEDGER = "docs/decisions.md"
 CONTRACT = "architecture.json"
 FEATURES = "docs/features.md"
 HISTORY_DIR = ".orchestrate/history"
+DECIDER_DIR = ".orchestrate/work"
 HISTORY_SCHEMA = "orchestrate-history/v1"
 CHALLENGE_SCHEMA = "orchestrate-scope-challenge/v1"
 CHALLENGE_PROBLEMS = ("not-observable", "no-concrete-value", "passes-when-broken", "other")
@@ -528,7 +529,8 @@ def next_step(root: Path, plan: Plan) -> str:
     if statuses["needs-input"]:
         return f"the developer must answer {', '.join(statuses['needs-input'])}"
     if plan.fields.get("status") != "approved":
-        return "present the plan and wait for the developer's approval, then run 'approve'"
+        return ("present the plan and wait for the developer's approval, then run 'approve'"
+                + ("" if decider_off(root) else "; when the orchestrate skill invoked you, go back to it instead, and its decider answers first"))
     return "approved: hand the plan to the orchestrate skill for implementation"
 
 
@@ -674,14 +676,46 @@ def cmd_invalidate(root: Path, args: argparse.Namespace) -> int:
     return 0
 
 
+def decider_off(root: Path) -> bool:
+    """The orchestrate skill's decider is on unless the developer turned it off. A state that cannot be read counts as off."""
+    for path in {base / DECIDER_DIR / "decider.json" for base in (root, main_worktree(root))}:
+        if path.is_file():
+            try:
+                state = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return True
+            if not isinstance(state, dict) or state.get("off"):
+                return True
+    return False
+
+
+def decider_errors(root: Path, plan: Plan, question_id: str) -> list[str]:
+    """Why an answer of the orchestrate skill's decider does not approve this plan. It approves only the text it read."""
+    work = next((base / DECIDER_DIR for base in (root, main_worktree(root)) if (base / DECIDER_DIR / "questions" / f"{question_id}.json").is_file()), root / DECIDER_DIR)
+    if decider_off(root):
+        return ["the decider is off; the developer approves the plan"]
+    try:
+        question = json.loads((work / "questions" / f"{question_id}.json").read_text(encoding="utf-8")) if re.fullmatch(r"Q\d+", question_id) else {}
+    except (OSError, json.JSONDecodeError):
+        question = {}
+    result = question.get("result") or {}
+    if (question.get("kind"), question.get("plan"), result.get("verdict"), result.get("choice")) != ("plan", plan.path.stem, "decide", "A"):
+        return [f"{question_id} is not an approval of this plan by the decider"]
+    if question.get("plan_hash") != hashlib.sha256(plan.path.read_bytes()).hexdigest():
+        return [f"the plan changed after the decider approved it in {question_id}; ask again"]
+    one_way = [s["id"] for s in plan.of("S") if not s["fields"].get("reversibility", "").startswith("two-way")]
+    return [f"{', '.join(one_way)} cannot be undone, so the developer approves this plan"] if one_way else []
+
+
 def cmd_approve(root: Path, args: argparse.Namespace) -> int:
     path = plan_path(root, args)
     plan = Plan(path)
     if plan.fields.get("status") == "approved" and not check_plan(root, plan) and not challenge_errors(plan):
         print(f"already approved: {path.relative_to(root)}")
         return 0
+    refused = decider_errors(root, plan, args.answer) if args.answer else []
     plan.set_header("Status", "draft")  # Validate as a draft; approval is recorded only if everything holds.
-    errors = [f"{path.name}: {e}" for e in check_plan(root, plan)] + baseline_errors(root, plan)
+    errors = refused + [f"{path.name}: {e}" for e in check_plan(root, plan)] + baseline_errors(root, plan)
     open_items = [d["id"] for d in plan.of("P") if d["fields"].get("status") in ("needs-input", "invalidated")]
     if open_items:
         errors.append(f"{', '.join(open_items)} must be settled before the plan can be approved")
@@ -694,14 +728,14 @@ def cmd_approve(root: Path, args: argparse.Namespace) -> int:
     for decision_id in accepted:
         plan.set(decision_id, "Status", "accepted")
     plan.set_header("Status", "approved")
-    plan.set_header("Approved", datetime.date.today().isoformat())
+    plan.set_header("Approved", datetime.date.today().isoformat() + (f" by the decider ({args.answer})" if args.answer else ""))
     plan.save()
     print(f"approved: {path.relative_to(root)}")
     try:
         challenge = json.loads(challenge_path(plan).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         challenge = {}
-    record(root, "plan-approved", plan=path.stem, decisions=len(plan.of("P")), slices=len(plan.of("S")),
+    record(root, "plan-approved", plan=path.stem, by="decider" if args.answer else "developer", decisions=len(plan.of("P")), slices=len(plan.of("S")),
            human_decisions=[d["id"] for d in plan.of("P") if d["fields"].get("decided by", "").lower().startswith("human")],
            one_way=[s["id"] for s in plan.of("S") if s["fields"].get("reversibility") == "one-way"],
            challenge_findings=len(challenge.get("findings") or []),
@@ -732,9 +766,11 @@ def main() -> int:
     for name, func, text in (("list", cmd_list, "every plan with its status"), ("status", cmd_status, "the current plan and the next step"),
                              ("challenge", cmd_challenge, "extract the slices for an independent challenge of the acceptance criteria"),
                              ("check", cmd_check, "validate the plan and the challenge, and confirm the project is untouched"),
-                             ("approve", cmd_approve, "record the developer's approval"),
                              ("rebaseline", cmd_rebaseline, "accept the project's current files as the read-only baseline")):
         sub.add_parser(name, parents=[common], help=text).set_defaults(run=func)
+    approve = sub.add_parser("approve", parents=[common], help="record the developer's approval")
+    approve.add_argument("--answer", metavar="Q1", help="the question in which the orchestrate skill's decider approved this plan")
+    approve.set_defaults(run=cmd_approve)
     invalidate = sub.add_parser("invalidate", parents=[common], help="mark every decision that rests on one for re-evaluation")
     invalidate.add_argument("decision", help="the decision that changed, for example P3")
     invalidate.set_defaults(run=cmd_invalidate)
