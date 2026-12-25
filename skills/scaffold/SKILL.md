@@ -9,7 +9,7 @@ description: >-
   to adopt these conventions in an existing (brownfield) project,
   or when another skill reports that the project has not been scaffolded.
 license: MIT
-compatibility: "Requires Python 3.9 or newer and git on the machine and in the project's CI. The boundary checker is built in the project's own toolchain."
+compatibility: "Requires Python 3.9 or newer and git on the machine and in the project's CI."
 metadata:
   author: "Tobrun Van Nuland"
   version: "0.6.0"
@@ -18,171 +18,109 @@ metadata:
 # Scaffold
 
 Turn a repository into one where decisions are recorded, module boundaries are executable, and verification is explicit.
-Scaffold runs once per project, so it is thorough by design: most of the session is an interview, and files come after.
-The result is a set of committed files plus a passing gate.
+Most of the session is an interview; files come after.
 Scaffold builds the structure of the product, not the product: every feature is built later, one slice at a time, through a plan.
-This skill changes files only inside the project root.
-It writes no harness memory or notes outside the project: the committed files are the only record.
+It changes files only inside the project root, and writes no harness memory or notes elsewhere.
 It does not commit, push, deploy, or create remote resources unless the user asks.
 
-A project counts as scaffolded only when `python3 .orchestrate/scaffold.py status` exits 0.
-That command is the contract other skills rely on.
-Read references/scaffold-marker.md for the marker format.
+A project counts as scaffolded only when `python3 .orchestrate/scaffold.py status` exits 0; other skills rely on that.
 
 ## Inputs
 
 - The project root. Default: the current repository root.
-- The mode: greenfield or brownfield. Detect it in step 1 and confirm it when the evidence is mixed.
-- For greenfield: what the product is, who uses it, where it runs, and any stack constraints the user already holds.
+- The mode, greenfield or brownfield. Detect it in step 1, and confirm it when the evidence is mixed.
+- For greenfield: what the product is, who uses it, where it runs, and the stack constraints the user already holds.
 
-Never infer the tech stack, the module map, or the allowed dependencies between modules without recording them as decisions.
-Ask the user to decide those three, with your recommendation first.
-If the user delegates a choice, examine it just as thoroughly, then record it with `Decided by: agent` so a human can find and review it later.
-The purpose of the product, its users, and its trust boundaries are never decided by the agent alone.
+The user decides the tech stack, the module map, and the allowed dependencies between modules, with your recommendation first.
+The product's purpose, its users, and its trust boundaries are never decided by the agent alone.
 
 ## What scaffold builds
 
-Scaffold writes tooling and empty structure.
-It writes no product behavior.
+It writes the directory layout; the build, test, lint, and CI configuration; one public entry file for each module, with its purpose in a comment and only what the language needs; the smallest program that builds and starts, and does nothing else; the boundary and invariants checks with their fixtures and self-test; and the product driver with only its `smoke` journey.
 
-| Scaffold writes | Scaffold does not write |
-|---|---|
-| The directory layout, and the build, test, lint, and CI configuration | Domain logic, data types of the domain, message or API catalogs |
-| One public entry file per module, with no behavior: the module's purpose in a comment and what the language needs to make the file a valid module | Functions, classes, or signatures that a feature will need, and stubs that throw "not implemented" |
-| The smallest program that builds and starts, and does nothing else | Unit tests of product behavior |
-| The boundary checker, the invariants check, their fixtures, and their self-test | A journey for a feature that is not built |
-| The product driver with only its `smoke` journey | Example or demo code that uses product behavior |
+It does not write domain logic, domain types, message or API catalogs, signatures or stubs that a feature will need, tests of product behavior, demo code, or a journey for a feature that is not built.
 
-A feature that discovery found goes into `docs/features.md` as `planned`.
-It becomes `built` in the slice that builds it, through the orchestrate skill, with its journey and its tests.
-In brownfield mode the existing code is the product: scaffold writes the same tooling around it and changes no product behavior.
+In brownfield mode the existing code is the product: write the same tooling around it.
 If you write code that a user of the product can observe, stop: that work belongs in a plan.
 
 ## Language
 
-Write everything a person reads in Simplified Technical English (ASD-STE100): messages, questions, plans, decisions, reports, and pull request descriptions.
-Write short sentences: at most 20 words for an instruction and at most 25 words for a description.
-Put one instruction or one idea in each sentence.
-Use the active voice and simple verb tenses.
-Use one word for one thing, and use the same word each time.
-Do not use idioms, and do not put more than three nouns in a row.
+Write everything a person reads in Simplified Technical English (ASD-STE100): short active sentences (at most 20 words, 25 for a description), one idea in each, simple tenses, no idioms, and one word for one thing.
 Keep technical names, commands, code, and quoted output exactly as they are.
 
 ## Procedure
 
-Resolve bundled resources from this skill's root, located from the path to this SKILL.md.
-Below, `SKILL_ROOT` stands for that path.
+`SKILL_ROOT` is the directory of this SKILL.md.
 
 ### 1. Establish the starting state
 
 Run `python3 SKILL_ROOT/scripts/scaffold.py status --root .`.
-If it exits 0 the project is already scaffolded: report that and stop, unless the user asked to revise the scaffold.
-If the marker is missing but some artifacts exist, a previous run was interrupted: treat every existing artifact as unverified, keep it, and continue from the first step whose check fails.
+If it exits 0, report that the project is scaffolded and stop, unless the user asked to revise the scaffold.
+Artifacts without a marker come from an interrupted run: keep them, and continue from the first step whose check fails.
 
-Decide the mode.
-Greenfield means no product source code exists yet.
-Brownfield means source code, a build, or a history of commits already exists.
-In brownfield mode the existing stack and layout are inherited, not redesigned.
+Greenfield means that no product source code or build exists yet; otherwise the mode is brownfield, and the stack and the layout are inherited.
 
-Run `python3 SKILL_ROOT/scripts/scaffold.py install --root .`.
-This copies the tool to `.orchestrate/scaffold.py` so the project and its CI can run the checks without this skill installed.
-Use the project copy from here on.
+Run `python3 SKILL_ROOT/scripts/scaffold.py install --root .`, and use the project's copy, `.orchestrate/scaffold.py`, from here on.
 
 ### 2. Start the decision ledger
 
-Read references/decision-ledger.md.
-Create `docs/decisions.md` from assets/decisions.md if it does not exist.
-If the project already keeps decision records elsewhere, import each one as an entry and leave the originals in place.
-Every decision made in the following steps is appended to the ledger before the work that depends on it.
-Run `python3 .orchestrate/scaffold.py check --ledger-only` after each batch of entries.
+Read references/decision-ledger.md, and create `docs/decisions.md` from assets/decisions.md.
+Import decision records the project keeps elsewhere as entries, and leave the originals in place.
+Append every decision of the following steps before the work that depends on it.
+Run `python3 .orchestrate/scaffold.py check --ledger-only` after each batch.
 
 ### 3. Run discovery
 
-Read references/discovery.md and follow it in full.
-This is the longest step and the one that decides the quality of everything after it.
-
-1. Read before asking. In brownfield mode, inventory the repository without editing: stack, commands, CI, layout, the import graph as it actually is, and existing documents.
-2. Interview the user in rounds, one area at a time: product, domain and data, interfaces and trust, architecture, quality and delivery, people and authority, legacy. Each question carries your recommendation and what the answer changes.
-3. Play each round back, and return to earlier rounds when a later answer unsettles them.
-4. Run the blind-spot pass: premortem, journey walk across every boundary, an attack on each forbidden edge, scale by ten, assumptions, missing owners, reversibility, and the closing questions.
-5. Record every settled answer in the ledger as you go, and write `docs/discovery.md` from assets/discovery.md with a disposition for every topic.
-6. Read the whole picture back in one message and get the user's confirmation.
-
-Do not start step 4 until the exit criteria in references/discovery.md hold.
-If a question the foundation depends on cannot be answered, stop here, deliver the open questions, and leave the project unmarked.
+Read references/discovery.md and follow it in full: the rounds, the blind-spot pass, `docs/discovery.md` from assets/discovery.md, and the user's confirmation of the whole picture.
+Do not start step 4 until its exit criteria hold.
 
 ### 4. Fix the foundation
 
-Everything here was settled in discovery; this step writes it down and builds it.
-
 Greenfield:
 
-1. Record the tech stack: language, runtime, build tool, test runner, formatter and linter, and deployment target. Prefer a small stack. Record one decision per choice that could later change independently.
-2. Record the modules: for each one a single responsibility, a directory, and a public entry point.
-3. Record the allowed dependencies between modules, and name each forbidden edge that matters together with the sanctioned route. Example: `render` and `ui` never import each other; both talk through the asynchronous `bus`.
-4. Create the directory layout, one public entry file per module, and the smallest program that builds and starts. Give them no behavior; see "What scaffold builds".
+1. Record the tech stack: language, runtime, build tool, test runner, formatter and linter, deployment target. Prefer a small stack, and record independent choices separately.
+2. Record the modules, each with one responsibility, a directory, and a public entry.
+3. Record the allowed dependencies, and each forbidden edge that matters with its sanctioned route.
+4. Create the layout, the entry files, and the smallest program, without behavior.
 
 Brownfield:
 
-1. Record the existing stack and the module map derived from the existing layout as decisions with `Decided by: inherited`.
-2. Sort each existing cross-module dependency as the user classified it in discovery. Intended edges go into the contract. Debt becomes an exact, owned exception. Never widen the contract to make an accident legal.
-3. Move no source file and change no product behavior. A restructuring the user asks for is a plan for the orchestrate skill, after the project is marked.
+1. Record the existing stack and module map with `Decided by: inherited`, also when the user confirms them.
+2. Put each existing cross-module dependency that the user calls intended into the contract. Debt becomes an exact, owned exception. Never widen the contract to make an accident legal.
+3. Change no existing source file, also not with a new formatter: run it in check mode, and exclude the files it would rewrite.
 
 ### 5. Write the architecture contract
 
 Read references/architecture-contract.md.
-Write `architecture.json` at the project root and `docs/architecture.md` beside the ledger.
-The JSON file is the only list of allowed dependencies.
-The Markdown file explains why the modules exist and links each boundary to its decision.
-
-The contract also carries three lists that discovery already produced the content for:
-
-- `risk`: the paths where a small change can do large or irreversible damage, taken from the trust boundaries, hazardous capabilities, and data lifecycle settled in discovery: migrations, authentication and authorization, payments, deletion of stored data, outbound messages. The verify skill gives any change that touches one a full review with a security reviewer, however small.
-- `invariants`: forbidden code shapes other than imports, each with where it is allowed, the root-cause fix, and its decision. Step 6 builds their check.
-- `suppressions`: the project's own markers for silencing a check, in addition to the common ones the verify skill already flags.
+Write `architecture.json`, the only list of allowed dependencies, and `docs/architecture.md`, which explains it.
+Fill its lists `risk`, `invariants`, and `suppressions` from what discovery settled.
 
 ### 6. Build the boundary checker
 
 Read references/boundary-enforcement.md.
-Build a static analysis tool inside the project, in the project's own toolchain, that reads `architecture.json` and fails on any import the contract does not allow.
-Write its invalid and near-miss fixtures first.
-Add a self-test that plants a forbidden import through the normal command and asserts the gate fails with the right rule id.
-A checker that has never rejected anything is not yet a gate.
-
-Give every entry under `invariants` the same treatment: an invalid fixture first, a check with a message that names the root-cause fix, and a place in the self-test.
-Use the project's linter when it can express the rule, and the boundary checker's own analysis when it cannot.
-Before turning a new invariant on in existing code, fix what already breaks it or list each occurrence as an exact, owned exception; code that still shows the old pattern teaches it to the next agent.
+Build a static analysis tool in the project that fails on any import `architecture.json` does not allow.
+Write its fixtures first, and a self-test that plants a forbidden import. Give each entry under `invariants` the same.
 
 ### 7. Plan and wire verification
 
 Read references/verification-catalog.md.
-Let the risks and edge cases found in discovery drive the choices: each one should be caught by a named technique or be an explicit open item.
-Write `docs/verification.md` from assets/verification.md with a disposition for every technique in the catalog.
-Wire every adopted technique into one verify command, for example `make verify`.
-In a project with a product driver, also wire a quick command: the same checks without the journeys.
-Exclude `.orchestrate/` and `.claude/` from every linter, formatter, and test runner the command invokes; the skills keep working state there, and it is not the project's code.
-That command must include the boundary checker, its self-test, the invariants check when the contract has invariants, the `smoke` journey and every built journey of the product driver, and `python3 .orchestrate/scaffold.py check`.
-Run the boundary checker before the linter and the type checker: when an import is forbidden, its message names the rule, the sanctioned route, and the decision, and a formatting or type error reported first would hide that.
-Add the same command to CI.
+Write `docs/verification.md` from assets/verification.md. Each risk that discovery found is caught by a named technique or is an open item.
+Wire every adopted technique into one verify command, for example `make verify`, and into CI. It includes the boundary checker, its self-test, the invariants check, the driver's `smoke` and every built journey, and `python3 .orchestrate/scaffold.py check`.
+Run the boundary checker before the linter and the type checker.
+Exclude `.orchestrate/` and `.claude/` from every linter, formatter, and test runner.
+With a product driver, also wire a quick command without the journeys.
 
 ### 8. Build the product driver and the feature map
 
 Read references/product-driver.md.
-Write `docs/features.md` from assets/features.md: the features a user would name, from the critical journeys settled in discovery, each with one journey name.
-In greenfield mode every feature is `planned`, and `mark` refuses a `built` one.
-In brownfield mode a feature the product already has is `built`, and the others are `planned`.
-Build the driver in the project's own toolchain: one command that runs a named journey against the built product and reports every step.
-Give it the `smoke` journey, which starts the product from a clean state, confirms it is up, and stops it.
-Write a journey for each `built` feature, and for no `planned` one: the slice that builds a feature adds its journey.
-Run each journey once and look at what it captured before trusting it.
-If the product cannot be driven from a command at all, record why and pass `--no-driver` in step 10; a library or a command-line tool does not qualify.
+Write `docs/features.md` from assets/features.md, with the features from discovery's critical journeys. In greenfield every feature is `planned`; in brownfield a feature the product already has is `built`.
+Build the driver, with `smoke` and a journey for each `built` feature only. Run each once and look at what it captured.
+If no command can drive the product, pass `--no-driver` in step 10 with the reason; a library or a command-line tool does not qualify.
 
 ### 9. Write AGENTS.md
 
 Read references/agents-file.md.
-Insert or replace the scaffold block from assets/agents-block.md in `AGENTS.md`, filled in with this project's real verify command.
-Preserve everything outside the block.
-The block is an entry map of at most 30 nonblank lines; the check enforces the limit.
+Insert or replace the block from assets/agents-block.md in `AGENTS.md`, with the real verify command. Keep everything outside the block.
 
 ### 10. Mark the project as scaffolded
 
@@ -191,61 +129,34 @@ python3 .orchestrate/scaffold.py mark --mode <greenfield|brownfield> \
   --verify "<verify command>" \
   --boundaries "<boundary checker command>" \
   --boundaries-self-test "<self-test command>" \
-  --driver "<product driver command>"          # or --no-driver "<reason>"; add --invariants "<command>" when the contract has invariants
+  --driver "<product driver command>"          # or --no-driver "<reason>"
 ```
 
-Add `--verify-quick "<command>"` when the project has a quick command, `--driver-parallel <N>` when the driver isolates each run, and `--verify-budget <seconds>` when 300 seconds is not the right limit.
+Add `--invariants "<command>"` when the contract has invariants, `--verify-quick "<command>"` for the quick command, `--driver-parallel <N>` when the driver isolates each run, and `--verify-budget <seconds>` when 300 seconds is not the right limit.
 
-The tool validates every artifact, runs the commands, confirms the driver lists `smoke` and every built journey and no planned one, runs `smoke`, and writes `.orchestrate/scaffold.json` only if all of that passes.
-The marker records a hash of the installed tool, so `status` reports a copy that was modified afterward.
-Never write the marker by hand.
+It validates every artifact, runs the commands, and writes the marker `.orchestrate/scaffold.json` only when all of them pass. Commit the marker and the tool. Never write the marker by hand. To adopt a newer version of this skill in a project, run it again.
 
 ## Verification
-
-Completion is established by evidence from the tool, not by the files existing:
 
 1. `python3 .orchestrate/scaffold.py status` exits 0.
 2. The self-test output shows a planted violation rejected with its rule id.
 3. The verify command exits 0 on the unmodified tree.
-4. In greenfield mode, each file under the source roots is a module entry file or the smallest program, and none of them has product behavior. List the files in the report.
+4. In greenfield mode, each file under the source roots is a module entry or the smallest program, without product behavior. List them in the report.
 
-Report any check you could not run and why.
-A check that could not run is not a pass.
+Report a check that could not run; it is not a pass.
 
 ## Failure and recovery
 
-Every step is safe to repeat.
-The ledger is append-only, the AGENTS.md block is replaced in place, and `mark` removes a stale marker before it runs the gates.
-If a gate fails, fix the cause; do not weaken the contract, delete a fixture, or add an exception to get to green.
-If the user's request conflicts with an accepted decision, stop and follow the conflict procedure in references/decision-ledger.md.
+Every step is safe to repeat. If a gate fails, fix the cause. Do not weaken the contract, delete a fixture, or add an exception to get to green.
 If you cannot finish, leave the marker absent and say which step failed.
 
 ## Delivery
 
 Report:
 
-- The mode, and the decisions recorded, by id and title, with who decided each. List agent-decided ones first, for review.
-- The assumptions, deferred topics, and open questions from `docs/discovery.md`, each with its owner.
-- The module map and the forbidden edges the checker enforces, the invariants, and the risk surfaces.
-- The features and journeys the driver runs, or the reason there is no driver.
-- The planned features, as the next work: each one is built through the orchestrate skill.
-- The verify command and the techniques adopted, planned, and not applicable.
-- What the boundary checker cannot observe.
-- Anything left unverified.
-
-## Resources
-
-- references/decision-ledger.md: ledger format, relationships, the cascade procedure, and conflict handling.
-- references/discovery.md: the interview rounds, the blind-spot pass, and the exit criteria.
-- references/architecture-contract.md: the `architecture.json` schema and how to write the module map.
-- references/boundary-enforcement.md: requirements for the custom static boundary checker and its tests, and for invariants beyond imports.
-- references/product-driver.md: the product driver's contract and the feature map.
-- references/verification-catalog.md: every verification technique and how to choose a disposition.
-- references/agents-file.md: what the AGENTS.md block must contain.
-- references/scaffold-marker.md: how any skill detects that scaffold has run.
-- assets/decisions.md: ledger template.
-- assets/discovery.md: discovery record template.
-- assets/verification.md: verification plan template.
-- assets/agents-block.md: AGENTS.md block template.
-- assets/features.md: feature map template.
-- scripts/scaffold.py: deterministic checks, impact analysis, and the marker.
+- The mode.
+- The decisions you made for the user, by id and title, first, so that they can review them. Then the user's decisions and the inherited ones.
+- The assumptions, deferred topics, and open questions, each with its owner.
+- The module map, the forbidden edges, the invariants, the risk surfaces, and what the checker cannot observe.
+- The verify command, the journeys, and the techniques adopted and planned.
+- The planned features, as the next work for the orchestrate skill, and anything left unverified.

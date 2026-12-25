@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -51,12 +52,14 @@ class SkillStructureTest(unittest.TestCase):
                 dest = Path(tmp) / skill.name
                 shutil.copytree(skill, dest)
                 body = (dest / "SKILL.md").read_text()
-                for line in body.splitlines():
-                    for prefix in ("references/", "scripts/", "assets/"):
-                        if line.lstrip("- ").startswith(prefix):
-                            ref = line.lstrip("- ").split(":")[0]
-                            with self.subTest(skill=skill.name, ref=ref):
-                                self.assertTrue((dest / ref).exists())
+                mentioned = set(re.findall(r"\b(?:references|scripts|assets)/[\w-]+\.\w+", body))
+                for ref in sorted(mentioned):
+                    with self.subTest(skill=skill.name, ref=ref):
+                        self.assertTrue((dest / ref).exists())
+                # A reference or template that SKILL.md never names is text no agent is told to read.
+                shipped = {str(f.relative_to(dest)) for d in ("references", "assets") for f in (dest / d).glob("*.md")}
+                with self.subTest(skill=skill.name):
+                    self.assertEqual(shipped - mentioned, set())
 
     def test_every_skill_carries_the_same_language_rule(self) -> None:
         # Skills are self-contained, so the rule is repeated in each one; this keeps the copies identical.
@@ -108,7 +111,7 @@ class ValidatorRejectsBrokenInputTest(unittest.TestCase):
         self.assert_validation_error("non-standard field 'user-invocable'")
 
     def test_missing_reference(self) -> None:
-        self.mutate_skill("- references/slicing.md", "- references/missing.md")
+        self.mutate_skill("Read references/slicing.md.", "Read references/missing.md.")
         self.assert_validation_error("'references/missing.md' does not exist")
 
     def test_name_folder_mismatch(self) -> None:

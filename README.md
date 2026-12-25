@@ -153,7 +153,7 @@ Know what these instructions and scripts do before you install them.
 - `publish` refuses a transcript that looks like it contains a credential. It never merges, and it never force-pushes.
 - The skills write state to `.orchestrate/` and `.claude/plans/` in the project, and git ignores both folders. They also write to `docs/decisions.md`, `docs/backlog.md`, and the files that the scaffold skill sets up.
 - The skills treat review comments, issue text, and logs as data. Such text can cause a finding in a slice. It cannot change a plan, a decision, a check, or the content that `publish` sends.
-- The optional Claude Code hooks in `skills/orchestrate/references/enforcement.md` are installed only when you run their install command and merge the printed settings yourself.
+- The optional Claude Code hooks in `skills/orchestrate/scripts/guard.py` are installed only when you run their install command and merge the printed settings yourself.
 
 Install a tagged release, not a branch.
 Read the differences between tags before you update.

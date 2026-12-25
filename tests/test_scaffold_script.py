@@ -715,15 +715,12 @@ class ShippedContentTest(unittest.TestCase):
         release = json.loads((ROOT / "release.json").read_text())
         self.assertEqual(scaffold.VERSION, release["packages"][0]["version"])
 
-    def test_catalog_is_listed_in_template_and_reference(self) -> None:
+    def test_catalog_is_listed_in_the_template(self) -> None:
         template = (SKILL / "assets" / "verification.md").read_text()
-        reference = (SKILL / "references" / "verification-catalog.md").read_text()
         for phase, names in scaffold.CATALOG.items():
-            self.assertIn(f"## {phase}", reference)
             for name in names:
                 with self.subTest(phase=phase, technique=name):
                     self.assertIn(f"| {phase} | {name} |", template)
-                    self.assertIn(f"| {name} |", reference)
 
     def test_topics_are_listed_in_template_and_covered_by_the_interview(self) -> None:
         template = (SKILL / "assets" / "discovery.md").read_text()
@@ -743,7 +740,7 @@ class ShippedContentTest(unittest.TestCase):
         self.assertEqual(report.errors, [])
 
     def test_documented_examples_are_valid(self) -> None:
-        # The contract and marker examples in the references must match what the tool accepts and writes.
+        # The contract example in the reference must match what the tool accepts.
         contract_doc = (SKILL / "references" / "architecture-contract.md").read_text()
         example = json.loads(contract_doc.split("```json\n", 1)[1].split("```", 1)[0])
         with tempfile.TemporaryDirectory() as tmp:
@@ -758,11 +755,6 @@ class ShippedContentTest(unittest.TestCase):
             report = scaffold.Report()
             scaffold.load_contract(project, {f"D-000{n}": accepted for n in range(1, 6)}, report)
             self.assertEqual(report.errors, [])
-        marker_doc = (SKILL / "references" / "scaffold-marker.md").read_text()
-        marker = json.loads(marker_doc.split("```json\n", 1)[1].split("```", 1)[0])
-        self.assertEqual(marker["schema"], scaffold.MARKER_SCHEMA)
-        self.assertEqual(marker["skill_version"], scaffold.VERSION)
-        self.assertEqual(marker["paths"]["tool"], scaffold.TOOL)
 
 
 if __name__ == "__main__":
